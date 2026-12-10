@@ -2,7 +2,7 @@
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "dev": "bun run --bun vite --host 127.0.0.1 --port 5173 --strictPort",
     "test": "bun test src tests",
@@ -17,16 +17,16 @@
     "@bufbuild/protobuf": "^2.16.0",
     "@codemirror/autocomplete": "^6.18.7",
     "@codemirror/lang-html": "^6.4.11",
-    "@codemirror/language": "^6.12.3",
+    "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.8",
-    "@connectrpc/connect": "2.2.0",
-    "@connectrpc/connect-web": "2.2.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-web": "2.3.0",
     "@emmetio/codemirror6-plugin": "^0.4.0",
-    "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.2.8",
     "@lezer/highlight": "^1.2.3",
-    "@lucide/vue": "^1.21.0",
+    "@lucide/vue": "^1.70.0",
     "@vue-flow/core": "^1.48.2",
     "codemirror": "^6.0.2",
     "naive-ui": "^2.44.1",
@@ -42,11 +42,12 @@
     "@types/punycode": "^2.1.4",
     "@vitejs/plugin-vue": "^6.0.10",
     "typescript": "^6.0.3",
-    "vite": "^8.2.1",
+    "vite": "^8.4.2",
     "vue-tsc": "^3.3.8"
   },
   "overrides": {
     "nanoid": "3.3.18",
-    "postcss": "8.5.26"
+    "postcss": "8.5.26",
+    "source-map-js": "^1.2.2"
   }
 }
