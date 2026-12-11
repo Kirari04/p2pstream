@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-const coldH2DiagnosticGoVersion = "go1.27.4"
+const coldH2DiagnosticGoVersion = "go1.27.5"
 const coldH2DiagnosticConnectionLimit = 8192
 const coldH2DiagnosticBucketCount = 121 // 120 x 250 ms, then [30s, infinity).
 const coldH2DiagnosticBucketWidth = 250 * time.Millisecond

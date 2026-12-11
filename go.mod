@@ -1,6 +1,6 @@
 module p2pstream
 
-go 1.27.4
+go 1.27.5
 
 // Per-stream receive-window growth with resource-backed credit; see third_party/yamux/P2PSTREAM.md.
 replace github.com/hashicorp/yamux => ./third_party/yamux
@@ -20,9 +20,9 @@ require (
 	github.com/pressly/goose/v3 v3.27.3
 	github.com/rs/zerolog v1.35.1
 	github.com/spf13/cobra v1.10.2
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.42.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/protobuf v1.36.12
