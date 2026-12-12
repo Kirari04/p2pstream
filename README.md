@@ -9,7 +9,7 @@ p2pstream is a self-hosted public reverse proxy with a web management UI. It rou
 ## Features
 
 - **Remote agents** reach private networks through outbound tunnels, with no open ports.
-- **Agent pools** balance a route across agents and retry on failure.
+- **Agent pools** balance a route across agents, with optional retries through another agent.
 - **Built-in TLS** issues and renews certificates from the UI, wildcards included.
 - **Rate limits** with four algorithms and custom keys per rule.
 - **WAF challenges** with captcha and waiting rooms.
@@ -57,4 +57,4 @@ Open pull requests against `dev`. See [Local development and releases](https://k
 
 ## License
 
-p2pstream is licensed under the GNU Affero General Public License version 3 or later (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE). Running management instances expose a source offer at `/.well-known/p2pstream/source`.
+p2pstream is licensed under the GNU Affero General Public License version 3 or later (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
