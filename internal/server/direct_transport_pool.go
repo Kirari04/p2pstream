@@ -109,6 +109,8 @@ func (p *directTransportPool) reclaimOldestIdle() bool {
 
 const defaultPublicMaxConnectionsPerTarget = 0
 
+const directTransportMaxIdleConnections = 1024
+
 func newDirectPooledHTTPTransport(policy directDestinationPolicy, tlsSkipVerify bool, timeout time.Duration, maxConns int) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
@@ -117,8 +119,11 @@ func newDirectPooledHTTPTransport(policy directDestinationPolicy, tlsSkipVerify 
 	transport := base.Clone()
 	policy.apply(transport)
 	transport.DisableKeepAlives = false
-	transport.MaxIdleConns = 1024
-	transport.MaxIdleConnsPerHost = 128
+	// Each pooled transport serves one route target origin, so a per-host cap
+	// below the transport total only forces reconnects when more clients than
+	// that cap are active: every surplus response closes its upstream socket.
+	transport.MaxIdleConns = directTransportMaxIdleConnections
+	transport.MaxIdleConnsPerHost = directTransportMaxIdleConnections
 	transport.MaxConnsPerHost = maxConns
 	if transport.IdleConnTimeout < 90*time.Second {
 		transport.IdleConnTimeout = 90 * time.Second

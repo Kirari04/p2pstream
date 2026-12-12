@@ -105,6 +105,33 @@ entries. It preserves active work and refunds ownership after physical cleanup.
 A later request may be needed after that cleanup completes. Increasing queue
 lengths or retry counts does not create more memory or descriptor headroom.
 
+## Bulk throughput through agents
+
+Each lane protects its TLS records on one goroutine per direction, so sustained
+transfer through a lane is bounded by one core of encryption on each side. The
+sender copies every DATA frame into storage it owns; full-size frames reuse at
+most eight retained backings per session, inside the existing send reservation.
+
+Go selects AES-GCM only when the CPU exposes hardware support (on x86-64, `aes`
+and `pclmulqdq`). Otherwise it negotiates ChaCha20-Poly1305, which has an
+assembly path only with `avx2`. Virtual machines with a generic CPU model often
+hide these flags, and bulk agent throughput then falls well below the direct
+path. Check both the server and agent hosts:
+
+```sh
+grep -o -w -E 'aes|pclmulqdq|avx2' /proc/cpuinfo | sort -u
+```
+
+Expose the host CPU model to the guest where possible. On multi-core hosts,
+`TUNNEL_CONNECTIONS` adds lanes and therefore encryption parallelism; each lane
+has the session memory cost given in the
+[configuration reference](../reference/configuration.md). More lanes do not help
+when the cores are already saturated.
+
+Direct targets keep up to 1024 idle origin connections per target so that more
+than a few hundred concurrent clients do not force reconnects. Idle sockets keep
+their resource charge and are closed first under admission pressure.
+
 ## Investigating failures and delays
 
 Separate deliberate policy rejection from resource admission failure and upstream
