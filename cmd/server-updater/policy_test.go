@@ -139,3 +139,31 @@ func TestHealthHostAndBootstrapPins(t *testing.T) {
 		}
 	}
 }
+
+func TestControlResponseIsBinary(t *testing.T) {
+	c := controller{view: (&state{Policy: defaults(), Status: "<status>"}).snapshot()}
+	for _, action := range []string{"status", "readiness", "unknown"} {
+		req, err := proto.Marshal(&pb.ServerUpdatesRequest{Action: action, Revision: "0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		c.ServeHTTP(w, httptest.NewRequest("POST", "/control", bytes.NewReader(req)))
+		if w.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s missing nosniff", action)
+		}
+		if action == "unknown" {
+			if w.Code != 409 || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Fatal(w.Code, w.Header())
+			}
+			continue
+		}
+		var result pb.ServerUpdatesResponse
+		if w.Code != 200 || proto.Unmarshal(w.Body.Bytes(), &result) != nil || action == "status" && result.Status != "<status>" {
+			t.Fatal(action, w.Code)
+		}
+		if w.Header().Get("Content-Type") != "application/octet-stream" {
+			t.Errorf("%s got %v", action, w.Header())
+		}
+	}
+}

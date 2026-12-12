@@ -2,22 +2,24 @@ package cmd
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
+
 	"p2pstream/internal/buildinfo"
+	"p2pstream/internal/server"
 )
 
 func init() {
 	var diagnose bool
 	health := &cobra.Command{Use: "server-health", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		// Fixed container loopback only. No credentials or redirects.
-		client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		if len(args) == 1 {
 			// Test the local public HTTPS virtual host, including certificate trust.
 			client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -34,7 +36,7 @@ func init() {
 			fmt.Println("ready")
 			return nil
 		}
-		res, err := client.Get("https://127.0.0.1:8081/_server_update_ready")
+		res, err := probeManagement(&client, "https://127.0.0.1:8081")
 		if err != nil {
 			if diagnose {
 				fmt.Println("unreachable")
@@ -65,4 +67,13 @@ func init() {
 	}}
 	health.Flags().BoolVar(&diagnose, "diagnose", false, "Report the local probe result for candidate failure classification")
 	rootCmd.AddCommand(health)
+}
+
+func probeManagement(client *http.Client, endpoint string) (*http.Response, error) {
+	cfg, err := server.ManagementProbeTLSConfig(os.Getenv("CONFIG_DIR"), os.Getenv("MANAGEMENT_PUBLIC_URL"))
+	if err != nil {
+		return nil, err
+	}
+	client.Transport = &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}
+	return client.Get(endpoint + "/_server_update_ready")
 }

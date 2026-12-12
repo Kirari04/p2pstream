@@ -214,6 +214,10 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid response", 500)
 		return
 	}
+	// Policy fields can contain administrator input. Keep the protobuf
+	// response binary and prevent clients from inferring a document type.
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(data)
 }
 

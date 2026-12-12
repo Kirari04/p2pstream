@@ -47,6 +47,41 @@ func ReadManagementTLSConfig(cfg *config.Config) (*tls.Config, bool, error) {
 	return managementTLSConfig(cfg, false)
 }
 
+// ManagementProbeTLSConfig reads only the trust material for the Compose
+// management listener. Rotation may use a certificate without a loopback SAN.
+func ManagementProbeTLSConfig(dataDir, publicURL string) (*tls.Config, error) {
+	dir := filepath.Join(managementCertBaseDir(&config.Config{ConfigDir: dataDir}), managementCertDirName)
+	raw, err := os.ReadFile(filepath.Join(dir, "rotation", managementTLSRotationStateFile))
+	var bundle string
+	switch {
+	case os.IsNotExist(err):
+		raw, err = os.ReadFile(filepath.Join(dir, managementCACertFileName))
+		if err != nil {
+			return nil, err
+		}
+		bundle = string(raw)
+	case err != nil:
+		return nil, err
+	default:
+		var state managementTLSRotationDiskState
+		if err := json.Unmarshal(raw, &state); err != nil {
+			return nil, err
+		}
+		bundle = state.ActiveCAPEM
+	}
+	bundle, err = validateManagementCABundle(bundle)
+	if err != nil {
+		return nil, err
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(bundle))
+	host := hostFromURL(publicURL)
+	if host == "" && publicURL != "" {
+		return nil, fmt.Errorf("invalid management public URL")
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: host}, nil
+}
+
 func managementTLSConfig(cfg *config.Config, initialize bool) (*tls.Config, bool, error) {
 	if cfg == nil {
 		return nil, false, nil
