@@ -553,3 +553,21 @@ function agent(overrides: Partial<Agent>): Agent {
     ...overrides,
   } as Agent;
 }
+
+describe("compactTrafficFlowColumns", () => {
+  test("closes gaps left by empty stage columns without reordering nodes", async () => {
+    const { compactTrafficFlowColumns } = await import("@/lib/trafficFlowGraph");
+    const { COLUMN_X } = await import("@/lib/trafficFlowModel");
+    const layout = buildTrafficFlowGraph({
+      config: null,
+      requests: [],
+      configIndex: createTrafficFlowConfigIndex(null),
+      requestPath: (request) => new TrafficRequestPathCache().get(request, null),
+    });
+    const compacted = compactTrafficFlowColumns(layout);
+    expect(compacted.nodeByKey.get("ingress")?.x).toBe(COLUMN_X[0]);
+    expect(compacted.nodeByKey.get("response")?.x).toBe(COLUMN_X[1]);
+    expect(compacted.edges).toEqual(layout.edges);
+    expect(compactTrafficFlowColumns(compacted)).toBe(compacted);
+  });
+});

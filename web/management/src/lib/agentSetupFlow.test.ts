@@ -56,12 +56,24 @@ describe("shared agent setup preparation", () => {
     expect(result.managed?.updaterEnrollmentToken).toBe("updater-token");
   });
 
-  test("a campaign in progress prevents reinstall enrollment", async () => {
+  test("an active campaign requires an existing updater identity for repair", async () => {
     const value = overview();
     value.agents[0]!.activeAssignmentId = 4n;
     const { client, calls } = clientFor(value);
-    await expect(prepareExistingAgentSetup(client, agent, "reinstall")).rejects.toThrow("campaign");
+    await expect(prepareExistingAgentSetup(client, agent, "reinstall")).rejects.toThrow("already enrolled updater identity");
     expect(calls).toEqual(["overview"]);
+  });
+
+  test("a fenced enrolled agent can prepare repair on its original host", async () => {
+    const value = overview();
+    value.agents[0]!.activeAssignmentId = 4n;
+    value.agents[0]!.updaterEnrolled = true;
+    value.agents[0]!.cordoned = true;
+    const { client, calls } = clientFor(value);
+    const result = await prepareExistingAgentSetup(client, agent, "repair-updater");
+    expect(result.notice).toContain("original enrolled host");
+    expect(result.managed?.updaterEnrollmentToken).toBe("updater-token");
+    expect(calls).toEqual(["overview", "enrollment"]);
   });
 
   test("an unknown tunnel build cannot enable updates", async () => {

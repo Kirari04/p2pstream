@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { NButton, NIcon } from "naive-ui";
+import { NButton, NDropdown, NIcon } from "naive-ui";
 import { Monitor, Moon, Sun } from "@lucide/vue";
+import { computed, h, ref } from "vue";
 import { useThemeMode } from "@/composables/useThemeMode";
 
 const { themeMode, setThemeMode } = useThemeMode();
@@ -10,48 +11,55 @@ const themeOptions = [
   { mode: "light", label: "Light theme", icon: Sun },
   { mode: "dark", label: "Dark theme", icon: Moon },
 ] as const;
+const open = ref(false);
+const activeOption = computed(() => themeOptions.find((option) => option.mode === themeMode.value) ?? themeOptions[0]);
+const menuOptions = themeOptions.map(({ mode, label, icon }) => ({
+  key: mode,
+  label,
+  icon: () => h(icon, { "aria-hidden": "true", size: 15 }),
+}));
+
+function selectTheme(key: string) {
+  const option = themeOptions.find((item) => item.mode === key);
+  if (option) setThemeMode(option.mode);
+}
 </script>
 
 <template>
-  <div class="theme-toggle" role="group" aria-label="Color theme">
+  <NDropdown
+    trigger="click"
+    placement="bottom-end"
+    :options="menuOptions"
+    :value="themeMode"
+    @select="selectTheme"
+    @update:show="open = $event"
+  >
     <NButton
-      v-for="option in themeOptions"
-      :key="option.mode"
+      class="theme-toggle"
       size="small"
-      :type="themeMode === option.mode ? 'primary' : 'default'"
-      :secondary="themeMode === option.mode"
-      :quaternary="themeMode !== option.mode"
-      :aria-label="option.label"
-      :aria-pressed="themeMode === option.mode"
-      :title="option.label"
-      @click="setThemeMode(option.mode)"
+      quaternary
+      type="default"
+      attr-type="button"
+      :aria-label="`Color theme: ${activeOption.label}`"
+      aria-haspopup="menu"
+      :aria-expanded="open"
+      :title="activeOption.label"
     >
       <template #icon>
-        <NIcon :component="option.icon" aria-hidden="true" />
+        <NIcon :component="activeOption.icon" aria-hidden="true" />
       </template>
     </NButton>
-  </div>
+  </NDropdown>
 </template>
 
 <style scoped>
 .theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--app-border);
-  border-radius: 8px;
-  background: var(--app-panel-muted);
-}
-
-.theme-toggle :deep(.n-button) {
-  min-width: 1.75rem;
-  padding-inline: 0.375rem;
-  border-radius: 6px;
+  min-width: 2rem;
+  min-height: 2rem;
 }
 
 @media (max-width: 639px), (pointer: coarse) {
-  .theme-toggle :deep(.n-button) {
+  .theme-toggle {
     min-width: 2.75rem;
     min-height: 2.75rem;
   }

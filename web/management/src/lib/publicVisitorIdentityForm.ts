@@ -283,3 +283,17 @@ function ipv6Segments(value: string): string[] | null {
   const segments = value.split(":");
   return segments.every((segment) => /^[0-9a-fA-F]{1,4}$/.test(segment)) ? segments : null;
 }
+
+/** Managed data (GeoIP database, CDN ranges) is stale after a day without a successful refresh. */
+export const REFRESH_STALE_AFTER_MILLIS = 24 * 60 * 60 * 1000;
+
+export function isRefreshStale(lastSuccessAtUnixMillis?: bigint, now = Date.now()): boolean {
+  if (!lastSuccessAtUnixMillis || lastSuccessAtUnixMillis <= 0n) return true;
+  return now - Number(lastSuccessAtUnixMillis) > REFRESH_STALE_AFTER_MILLIS;
+}
+
+export function formatRefreshTimestamp(value?: bigint): string {
+  if (!value || value <= 0n) return "Never";
+  const date = new Date(Number(value));
+  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
+}

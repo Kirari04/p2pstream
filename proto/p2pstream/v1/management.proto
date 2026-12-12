@@ -2630,9 +2630,11 @@ message GetSetupStateResponse {
 }
 
 message SetupAdminRequest {
+  reserved 3;
+  reserved "setup_token";
+
   string username = 1;
   string password = 2;
-  string setup_token = 3;
 }
 
 message SetupAdminResponse {
@@ -3215,6 +3217,21 @@ message AgentUpdateCampaign {
   repeated AgentUpdateAssignment assignments = 7;
   int64 created_at_unix_millis = 8;
   int64 updated_at_unix_millis = 9;
+  AgentUpdateCampaignSummary summary = 10;
+}
+
+message AgentUpdateCampaignSummary {
+  int32 total = 1;
+  int32 succeeded = 2;
+  int32 in_flight = 3;
+  int32 failed = 4;
+  int32 cancelled = 5;
+  int32 cordoned = 6;
+  int32 recoverable = 7;
+  int32 retryable = 8;
+  int32 resume_blockers = 9;
+  int32 rollback_pending = 10;
+  int32 waiting_for_quorum = 11;
 }
 
 message AgentUpdateOverviewAgent {
@@ -3232,6 +3249,7 @@ message AgentUpdateOverviewAgent {
   string tunnel_version = 10;
   string tunnel_commit = 11;
   int64 updater_last_seen_at_unix_millis = 12;
+  int64 active_campaign_id = 13;
 }
 
 message GetAgentUpdateOverviewRequest {}
@@ -3291,6 +3309,10 @@ message ListAgentUpdateCampaignsRequest {
   string query = 3;
   // Restrict to these states; empty means all states. UNSPECIFIED is rejected.
   repeated AgentUpdateCampaignState states = 4;
+  // Return assignment counts instead of assignment rows.
+  bool summary_only = 5;
+  // Fetch one campaign by ID. When set, pagination and filters are ignored.
+  int64 campaign_id = 6;
 }
 message ListAgentUpdateCampaignsResponse {
   // Campaigns needing attention (running, paused, or still holding unfinished

@@ -8,37 +8,12 @@ const navigationGroups = [
   { label: "Observe", destinations: ["Overview", "Monitor"] },
   {
     label: "Configure",
-    destinations: ["Proxy", "Agents", "Traffic policy", "Templates", "TLS"],
+    destinations: ["Proxy", "Agents", "Traffic Policy", "Templates", "TLS"],
   },
-  { label: "System", destinations: ["Environments", "API tokens"] },
+  { label: "System", destinations: ["Environments", "API Tokens", "Management TLS"] },
 ] as const;
 
-const allNavigationDestinations = [
-  "Overview",
-  "Monitor",
-  "Traffic",
-  "Diagnostics",
-  "Proxy",
-  "Sites",
-  "Listeners",
-  "Agents",
-  "Fleet",
-  "Activity",
-  "Updates",
-  "Traffic policy",
-  "Rate limits",
-  "WAF",
-  "Access",
-  "Cache",
-  "Retries",
-  "Traffic shaper",
-  "Visitor identity",
-  "Templates",
-  "TLS",
-  "Environments",
-  "API tokens",
-  "Management TLS",
-] as const;
+const allNavigationDestinations = navigationGroups.flatMap((group) => [...group.destinations]);
 
 async function openAuthenticatedShell(
   page: Page,
@@ -60,13 +35,9 @@ test("groups desktop navigation and reflects nested active and breadcrumb state"
   const sidebar = managementSidebar(page);
   await expect(sidebar).toBeVisible();
 
-  const environmentSelect = page.getByTestId("environment-select").getByRole("combobox", { name: "Environment" });
-  await expect(environmentSelect).toBeVisible();
-  await expect(environmentSelect).toHaveAttribute("aria-expanded", "false");
-  await environmentSelect.click();
-  await expect(environmentSelect).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("listbox", { name: "Environment options" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  const environmentSelect = page.getByTestId("environment-select");
+  await expect(environmentSelect.getByText("Local", { exact: true })).toBeVisible();
+  await expect(environmentSelect.getByRole("combobox")).toHaveCount(0);
 
   const groups = sidebar.locator(".app-sidebar__group");
   await expect(groups).toHaveCount(navigationGroups.length);
@@ -85,44 +56,21 @@ test("groups desktop navigation and reflects nested active and breadcrumb state"
 
   await sidebar.getByRole("link", { name: "Proxy", exact: true }).click();
   await expect(page).toHaveURL(/#\/proxy\/sites$/);
-  await expect(sidebar.getByRole("link", { name: "Sites", exact: true })).toHaveAttribute("aria-current", "page");
-  await sidebar.getByRole("link", { name: "Listeners", exact: true }).click();
+  const proxySections = page.getByRole("navigation", { name: "Proxy configuration sections" });
+  await expect(proxySections.getByRole("link", { name: /^Sites/ })).toHaveAttribute("aria-current", "page");
+  await proxySections.getByRole("link", { name: /^Public Listeners/ }).click();
   await expect(page).toHaveURL(/#\/proxy\/listeners$/);
 
   const proxyLink = sidebar.getByRole("link", { name: "Proxy", exact: true });
-  const listenersLink = sidebar.getByRole("link", { name: "Listeners", exact: true });
   await expect(proxyLink).toHaveClass(/app-sidebar__link--active/);
-  await expect(proxyLink).not.toHaveAttribute("aria-current", "page");
-  await expect(listenersLink).toHaveAttribute("aria-current", "page");
-  await expect(listenersLink).toHaveClass(/app-sidebar__sublink--active/);
+  await expect(proxyLink).toHaveAttribute("aria-current", "location");
+  await expect(proxySections.getByRole("link", { name: /^Public Listeners/ })).toHaveAttribute("aria-current", "page");
 
   const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
   await expect(breadcrumb).toBeVisible();
   await expect(breadcrumb.getByText("Configure", { exact: true })).toBeVisible();
   await expect(breadcrumb.getByRole("link", { name: "Proxy", exact: true })).toBeVisible();
   await expect(breadcrumb.getByText("Listeners", { exact: true })).toHaveAttribute("aria-current", "page");
-
-  await sidebar.getByRole("link", { name: "Traffic policy", exact: true }).click();
-  await page.getByRole("button", { name: "Request tester", exact: true }).click();
-  const requestTester = page.getByRole("dialog", { name: "Request tester" });
-  await expect(requestTester).toBeVisible();
-  const methodSelect = requestTester.getByRole("combobox", { name: "Request method" });
-  const routeSelect = requestTester.getByRole("combobox", { name: "Request route" });
-  await expect(methodSelect).toHaveCount(1);
-  await expect(routeSelect).toHaveCount(1);
-  await routeSelect.focus();
-  await expect(routeSelect).toBeFocused();
-
-  await methodSelect.click();
-  await expect(methodSelect).toHaveAttribute("aria-expanded", "true");
-  await expect(methodSelect).toHaveAttribute("aria-activedescendant", /.+/);
-  const initialActiveOption = await methodSelect.getAttribute("aria-activedescendant");
-  expect(initialActiveOption).toBeTruthy();
-  await methodSelect.press("ArrowDown");
-  await expect.poll(() => methodSelect.getAttribute("aria-activedescendant")).not.toBe(initialActiveOption);
-  const nextActiveOption = await methodSelect.getAttribute("aria-activedescendant");
-  expect(nextActiveOption).toBeTruthy();
-  await expect(page.locator(`[id="${nextActiveOption}"]`)).toHaveAttribute("role", "option");
 });
 
 test("persists the desktop sidebar collapse preference across reloads", async ({ page }, testInfo) => {
@@ -136,7 +84,7 @@ test("persists the desktop sidebar collapse preference across reloads", async ({
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), sidebarStorageKey)).toBe("true");
 
   await page.reload();
-  await expect(page.getByTestId("environment-select")).toBeVisible();
+  await expect(page.getByTestId("environment-select-compact")).toBeVisible();
   await expect(managementSidebar(page)).toHaveClass(/app-sidebar--collapsed/);
   await expect(page.getByRole("button", { name: "Expand navigation" })).toBeVisible();
 
@@ -151,7 +99,7 @@ test("persists the desktop sidebar collapse preference across reloads", async ({
 });
 
 test("pins sidebar controls while only its navigation scrolls", async ({ page }, testInfo) => {
-  const viewportHeight = 460;
+  const viewportHeight = 340;
   await page.setViewportSize({ width: 1280, height: viewportHeight });
   await openAuthenticatedShell(page, testInfo);
 
@@ -200,7 +148,7 @@ test("keeps the tablet rail named and removes unavailable collapse controls", as
   await expect(sidebar.getByRole("link", { name: "Proxy", exact: true })).toHaveAttribute("aria-label", "Proxy");
   await expect(page.getByRole("button", { name: "Collapse navigation" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Expand navigation" })).toBeHidden();
-  await expect(page.getByTestId("environment-select-mobile")).toBeHidden();
+  await expect(page.getByTestId("environment-select-compact")).toBeVisible();
 });
 
 test("opens complete mobile navigation, restores focus, and closes after navigation", async ({ page }, testInfo) => {
@@ -213,7 +161,7 @@ test("opens complete mobile navigation, restores focus, and closes after navigat
   await expect(sidebar).toBeHidden();
   await expect(menuButton).toHaveAttribute("aria-expanded", "false");
 
-  for (const controlName of ["System theme", "Light theme", "Dark theme", "Refresh management data", "Log out"]) {
+  for (const controlName of ["Color theme: System theme", "Refresh dashboard and proxy configuration", "Search pages and actions"]) {
     const controlBox = await page.getByRole("button", { name: controlName, exact: true }).boundingBox();
     expect(controlBox?.width).toBeGreaterThanOrEqual(44);
     expect(controlBox?.height).toBeGreaterThanOrEqual(44);
@@ -222,16 +170,16 @@ test("opens complete mobile navigation, restores focus, and closes after navigat
   await menuButton.click();
   await expect(menuButton).toHaveAttribute("aria-expanded", "true");
   await expect(sidebar).toBeVisible();
-  await expect(page.getByTestId("environment-select-mobile")).toBeVisible();
+  await expect(sidebar.getByTestId("environment-select")).toBeVisible();
   await expect(sidebar.getByRole("link", { name: "p2pstream overview" })).toBeFocused();
-  await expect(sidebar.getByRole("combobox", { name: "Environment" })).toBeVisible();
+  await expect(sidebar.getByTestId("environment-select").getByText("Local", { exact: true })).toBeVisible();
 
   for (const destination of allNavigationDestinations) {
     await expect(sidebar.getByRole("link", { name: destination, exact: true })).toBeVisible();
   }
 
   await page.keyboard.press("Shift+Tab");
-  await expect(sidebar.getByRole("link", { name: "Management TLS", exact: true })).toBeFocused();
+  await expect(sidebar.getByRole("button", { name: "Account menu for admin" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(sidebar.getByRole("link", { name: "p2pstream overview" })).toBeFocused();
 
@@ -241,57 +189,47 @@ test("opens complete mobile navigation, restores focus, and closes after navigat
   await expect(menuButton).toBeFocused();
 
   await menuButton.click();
-  await sidebar.getByRole("link", { name: "Diagnostics", exact: true }).click();
-  await expect(page).toHaveURL(/#\/monitor\/diagnostics\/overview$/);
+  await sidebar.getByRole("link", { name: "Monitor", exact: true }).click();
+  await expect(page).toHaveURL(/#\/monitor\/traffic$/);
   await expect(sidebar).toBeHidden();
   await expect(menuButton).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("#management-main")).toBeFocused();
-  await expect(page.locator(".app-header__mobile-title")).toHaveText("Diagnostics");
+  await expect(page.locator(".app-header__mobile-title")).toHaveText("Traffic");
 });
 
 test("supports and persists system, light, and dark theme modes", async ({ page }, testInfo) => {
   await page.emulateMedia({ colorScheme: "light" });
   await openAuthenticatedShell(page, testInfo);
 
-  const systemTheme = page.getByRole("button", { name: "System theme" });
-  const lightTheme = page.getByRole("button", { name: "Light theme" });
-  const darkTheme = page.getByRole("button", { name: "Dark theme" });
+  const themeToggle = page.getByRole("button", { name: /^Color theme:/ });
   const documentElement = page.locator("html");
+  async function chooseTheme(mode: "System" | "Light" | "Dark") {
+    await themeToggle.click();
+    await page.getByText(`${mode} theme`, { exact: true }).click();
+    await expect(themeToggle).toHaveAccessibleName(`Color theme: ${mode} theme`);
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey)).toBe(mode.toLowerCase());
+  }
 
-  await expect(systemTheme).toHaveAttribute("aria-pressed", "true");
-  await expect(lightTheme).toHaveAttribute("aria-pressed", "false");
-  await expect(darkTheme).toHaveAttribute("aria-pressed", "false");
-
-  await darkTheme.click();
-  await expect(darkTheme).toHaveAttribute("aria-pressed", "true");
-  await expect(systemTheme).toHaveAttribute("aria-pressed", "false");
+  await expect(themeToggle).toHaveAccessibleName("Color theme: System theme");
+  await chooseTheme("Dark");
   await expect(documentElement).toHaveClass(/dark/);
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey)).toBe("dark");
 
   await page.reload();
-  await expect(page.getByTestId("environment-select")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
+  await expect(themeToggle).toHaveAccessibleName("Color theme: Dark theme");
   await expect(documentElement).toHaveClass(/dark/);
-
-  await page.getByRole("button", { name: "Light theme" }).click();
-  await expect(page.getByRole("button", { name: "Light theme" })).toHaveAttribute("aria-pressed", "true");
+  await chooseTheme("Light");
   await expect(documentElement).not.toHaveClass(/dark/);
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey)).toBe("light");
 
   await page.reload();
-  await expect(page.getByTestId("environment-select")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Light theme" })).toHaveAttribute("aria-pressed", "true");
+  await expect(themeToggle).toHaveAccessibleName("Color theme: Light theme");
   await expect(documentElement).not.toHaveClass(/dark/);
 
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.getByRole("button", { name: "System theme" }).click();
-  await expect(page.getByRole("button", { name: "System theme" })).toHaveAttribute("aria-pressed", "true");
+  await chooseTheme("System");
   await expect(documentElement).toHaveClass(/dark/);
-  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), themeStorageKey)).toBe("system");
 
   await page.reload();
-  await expect(page.getByTestId("environment-select")).toBeVisible();
-  await expect(page.getByRole("button", { name: "System theme" })).toHaveAttribute("aria-pressed", "true");
+  await expect(themeToggle).toHaveAccessibleName("Color theme: System theme");
   await expect(documentElement).toHaveClass(/dark/);
 
   await page.emulateMedia({ colorScheme: "light" });

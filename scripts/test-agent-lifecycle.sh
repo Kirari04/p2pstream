@@ -132,7 +132,7 @@ setup_fixture() {
     'printf "%s" "$*" >>"${FAKE_SYSTEMCTL_LOG:?}"' \
     'printf "\n" >>"${FAKE_SYSTEMCTL_LOG:?}"' \
     'if [[ "${1:-}" == "--version" ]]; then printf "systemd 252\n"; exit 0; fi' \
-    'if [[ "${1:-}" == "is-active" ]]; then [[ "${FAKE_SYSTEMCTL_STILL_ACTIVE:-}" == "1" ]] && exit 0; exit 3; fi' \
+    'if [[ "${1:-}" == "is-active" ]]; then [[ "${FAKE_SYSTEMCTL_STILL_ACTIVE:-}" == "1" || ( "${FAKE_UPDATER_TIMERS_ACTIVE:-}" == "1" && "$#" == 3 ) ]] && exit 0; exit 3; fi' \
     'if [[ "${FAKE_SYSTEMCTL_FAIL_RESTART:-}" == "1" && "${1:-}" == "restart" ]]; then exit 1; fi' \
     'exit 0'
 
@@ -494,6 +494,31 @@ test_managed_updater_reenrollment_updates_only_pinned_rescue() {
 	fi
 	assert_contains "${TEST_DIR}/still-active.err" "could not stop managed updater units"
 	assert_not_contains "$COMMAND_LOG" "updater bootstrap-host"
+
+	cp -p "${AGENT_INSTALL_ROOT}/updater/p2pstream" "${TEST_DIR}/runner-before-failed-repair"
+	printf '\n# prior updater timer\n' >>"${SYSTEMD_DIR}/p2pstream-updater.timer"
+	cp -p "${SYSTEMD_DIR}/p2pstream-updater.timer" "${TEST_DIR}/timer-before-failed-repair"
+	write_executable "$LOCAL_AGENT_BINARY" \
+		'#!/usr/bin/env sh' \
+		'if [ "$*" = "updater enroll" ]; then exit 1; fi' \
+		'printf p2pstream-failed-repair'
+	: >"$SYSTEMCTL_LOG"
+	if run_installer \
+		P2PSTREAM_ENABLE_MANAGED_UPDATES="true" \
+		P2PSTREAM_UPDATER_ENROLLMENT_TOKEN="failed-repair-token" \
+		FAKE_UPDATER_TIMERS_ACTIVE="1" \
+		MANAGEMENT_URL="https://mgmt.example.test:8081" \
+		AGENT_ID="agent-one" >"${TEST_DIR}/failed-repair.out" 2>"${TEST_DIR}/failed-repair.err"; then
+		fail "failed enrollment unexpectedly completed repair"
+	fi
+	assert_contains "${TEST_DIR}/failed-repair.err" "updater enrollment or first signed check failed"
+	cmp -s "${TEST_DIR}/runner-before-failed-repair" "${AGENT_INSTALL_ROOT}/updater/p2pstream" \
+		|| fail "failed repair did not restore the pinned runner"
+	cmp -s "${TEST_DIR}/timer-before-failed-repair" "${SYSTEMD_DIR}/p2pstream-updater.timer" \
+		|| fail "failed repair did not restore the old updater timer"
+	assert_contains "$SYSTEMCTL_LOG" "enable p2pstream-updater.timer p2pstream-updater-activate.path"
+	assert_contains "$SYSTEMCTL_LOG" "start p2pstream-updater.timer p2pstream-updater-activate.path"
+	cp -p "${TEST_DIR}/runner-before-failed-repair" "$LOCAL_AGENT_BINARY"
 
 	# Reinstall / Repair supplies the existing token and restarts the service,
 	# but re-enrollment must not replace its managed slot or claim an upgrade.

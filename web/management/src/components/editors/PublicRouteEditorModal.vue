@@ -1313,7 +1313,6 @@ defineExpose({
                 >TLS verification off</NTag>
               </div>
               <NButton
-                type="error"
                 secondary
                 size="small"
                 aria-label="Remove target"
@@ -1470,7 +1469,6 @@ defineExpose({
                         />
                       </label>
                       <NButton
-                        type="error"
                         secondary
                         size="small"
                         aria-label="Remove selector label"
@@ -1651,7 +1649,6 @@ defineExpose({
                           >Sensitive</NCheckbox
                         >
                         <NButton
-                          type="error"
                           secondary
                           size="small"
                           attr-type="button"
@@ -1837,7 +1834,6 @@ defineExpose({
                             v-model:value="header.value"
                             size="small" /></label
                         ><NButton
-                          type="error"
                           secondary
                           size="small"
                           attr-type="button"

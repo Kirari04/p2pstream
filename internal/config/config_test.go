@@ -280,20 +280,14 @@ func TestLoadRespectsExplicitManagementBindAddress(t *testing.T) {
 }
 
 func TestLoadValidatesSecurityLimitBounds(t *testing.T) {
-	t.Run("weak configured secrets rejected", func(t *testing.T) {
-		for _, name := range []string{"MANAGEMENT_SETUP_TOKEN", "BOOTSTRAP_AGENT_TOKEN"} {
-			t.Run(name, func(t *testing.T) {
-				workDir := isolatedConfigTestDir(t)
-				t.Setenv("CONFIG_DIR", filepath.Join(workDir, "data"))
-				t.Setenv(name, "short")
-				if name == "BOOTSTRAP_AGENT_TOKEN" {
-					t.Setenv("BOOTSTRAP_AGENT_ID", "bootstrap")
-					t.Setenv("BOOTSTRAP_AGENT_NAME", "Bootstrap")
-				}
-				if _, err := Load(); err == nil || !strings.Contains(err.Error(), "at least 32 characters") {
-					t.Fatalf("Load() error = %v, want configured-secret rejection", err)
-				}
-			})
+	t.Run("weak bootstrap agent token rejected", func(t *testing.T) {
+		workDir := isolatedConfigTestDir(t)
+		t.Setenv("CONFIG_DIR", filepath.Join(workDir, "data"))
+		t.Setenv("BOOTSTRAP_AGENT_TOKEN", "short")
+		t.Setenv("BOOTSTRAP_AGENT_ID", "bootstrap")
+		t.Setenv("BOOTSTRAP_AGENT_NAME", "Bootstrap")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "at least 32 characters") {
+			t.Fatalf("Load() error = %v, want configured-secret rejection", err)
 		}
 	})
 
@@ -587,7 +581,6 @@ func isolatedConfigTestDir(t *testing.T) string {
 	unsetEnv(t, "MANAGEMENT_PUBLIC_URL")
 	unsetEnv(t, "MANAGEMENT_ADVERTISE_HOST")
 	unsetEnv(t, "MANAGEMENT_TLS_EXTRA_HOSTS")
-	unsetEnv(t, "MANAGEMENT_SETUP_TOKEN")
 	unsetEnv(t, "MANAGEMENT_TRUSTED_PROXY_CIDRS")
 	unsetEnv(t, "MANAGEMENT_CLIENT_IP_HEADER")
 	unsetEnv(t, "MANAGEMENT_CLIENT_IP_MODE")

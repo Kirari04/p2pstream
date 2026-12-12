@@ -83,7 +83,6 @@ function removeDisabledReason(): string {
         </DisabledHint>
         <DisabledHint :disabled="Boolean(removeDisabledReason())" :reason="removeDisabledReason()">
           <NButton
-            type="error"
             secondary
             size="small"
             attr-type="button"

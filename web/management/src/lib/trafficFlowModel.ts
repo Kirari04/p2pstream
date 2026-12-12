@@ -23,6 +23,13 @@ export type TrafficNodeData = {
   editTargets: TrafficFlowEditTarget[];
   agentStatus?: AgentNodeStatus;
   cacheStatus?: CacheNodeStatus;
+  /** Live traffic for the retained trace window; absent when the window is empty. */
+  traffic?: { through: number; problems: number };
+  focused?: boolean;
+};
+
+export type TrafficColumnLabelData = {
+  label: string;
 };
 
 export type DiagramNode = TrafficNodeData & {

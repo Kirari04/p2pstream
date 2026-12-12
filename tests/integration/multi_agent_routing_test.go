@@ -35,7 +35,7 @@ func TestDirectPublicRouteTargetProxiesWithoutAgent(t *testing.T) {
 
 	database := newTestDB(t)
 	listener := seedTestHTTPPublicListener(t, database, targetSrv.URL)
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -82,7 +82,7 @@ func TestDirectPublicRouteTargetHonorsTLSSkipVerify(t *testing.T) {
 		t.Fatalf("create listener: %v", err)
 	}
 	createProxyRouteTargetForListener(t, database, listener.ID, "/", "direct-tls", targetSrv.URL, "direct", "", true, true)
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -107,10 +107,9 @@ func TestDirectPublicRouteTargetHonorsTLSSkipVerify(t *testing.T) {
 func TestAgentPoolBackendReturns503WhenAssignedAgentOffline(t *testing.T) {
 	database := newTestDB(t)
 	app := server.NewApp(&config.Config{
-		BootstrapAgentID:     "offline-agent",
-		BootstrapAgentName:   "Offline Agent",
-		BootstrapAgentToken:  "offline-token",
-		ManagementSetupToken: testSetupToken,
+		BootstrapAgentID:    "offline-agent",
+		BootstrapAgentName:  "Offline Agent",
+		BootstrapAgentToken: "offline-token",
 	}, database)
 	agent, err := database.GetAgentByPublicID(context.Background(), "offline-agent")
 	if err != nil {
@@ -158,7 +157,7 @@ func TestAgentPoolBackendsRouteOnlyToAssignedAgents(t *testing.T) {
 	defer targetSrv.Close()
 
 	database := newTestDB(t)
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	mgmtSrv, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 

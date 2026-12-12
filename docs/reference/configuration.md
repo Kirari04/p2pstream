@@ -27,7 +27,6 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_TLS_CLIENT_CA_FILE`  | empty                        | Optional CA used to verify agent client certificates.                                        |
 | `MANAGEMENT_ALLOW_INSECURE_HTTP` | `false`                      | Required when `MANAGEMENT_TLS_MODE=off`.                                                     |
 | `MANAGEMENT_PUBLIC_URL`          | derived                      | Must be an absolute `https://` URL. Used in generated agent setup snippets and browser links. |
-| `MANAGEMENT_SETUP_TOKEN`         | generated                    | Optional first-admin setup token. Configured values require at least 32 random characters; if unset, a one-time token is generated and logged. |
 | `MANAGEMENT_TRUSTED_PROXY_CIDRS` | empty                        | Comma/space-separated CIDRs allowed to supply the management client-IP header. Keep empty for direct management access. |
 | `MANAGEMENT_CLIENT_IP_HEADER`    | `X-Forwarded-For`            | Client-IP header accepted only from a peer in `MANAGEMENT_TRUSTED_PROXY_CIDRS`.                |
 | `MANAGEMENT_CLIENT_IP_MODE`      | `trusted_chain`              | `trusted_chain` for an append-only trusted chain, or `single_ip` when the edge overwrites one IP. |
@@ -161,7 +160,7 @@ Set these as environment variables before running the Linux agent installer scri
 - `MANAGEMENT_TLS_MODE=off` requires `MANAGEMENT_ALLOW_INSECURE_HTTP=true`.
 - `MANAGEMENT_PUBLIC_URL` must be absolute and must use `https`, unless management TLS is off and insecure HTTP is explicitly allowed.
 - `MANAGEMENT_BIND_ADDRESS` defaults to all interfaces so agents and remote clients can connect. Set it to `127.0.0.1` only for local-only management or when a local reverse proxy fronts management.
-- Configured `MANAGEMENT_SETUP_TOKEN` and `BOOTSTRAP_AGENT_TOKEN` values must contain at least 32 characters of cryptographically random data.
+- A configured `BOOTSTRAP_AGENT_TOKEN` must contain at least 32 characters of cryptographically random data.
 - `MANAGEMENT_TRUSTED_PROXY_CIDRS` accepts explicit CIDRs but rejects `/0` catch-all ranges. Headers from other peers are ignored. A trusted peer with a missing or malformed identity header cannot attempt login.
 - Public header, body, idle-timeout, concurrency, and connection limits must stay within their documented bounds; the per-target request ceiling cannot exceed the global ceiling.
 - Proxy target URLs are origins only: `http://` or `https://` plus host and optional port. Configure upstream authentication separately; paths, queries, fragments, and URL credentials are rejected.

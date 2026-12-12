@@ -29,7 +29,7 @@ func TestRouteBackendPoolRoundRobinRouting(t *testing.T) {
 	backendB := directTargetSeed{name: "pool-b", targetOrigin: targetB.URL, enabled: true}
 	route := createRouteTargetPoolRow(t, database, listener.ID, "/pool", nil, backendA, backendB)
 
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -68,7 +68,7 @@ func TestRouteBackendPoolFallbackAndNoFallback(t *testing.T) {
 	createRouteTargetPoolRow(t, database, listener.ID, "/fallback", &fallbackBackend, disabledBackend)
 	createRouteTargetPoolRow(t, database, listener.ID, "/unavailable", nil, disabledBackend)
 
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -102,7 +102,7 @@ func TestRouteBackendPassiveFailureSkipsLaterRequests(t *testing.T) {
 	goodBackend := directTargetSeed{name: "good-passive", targetOrigin: targetSrv.URL, enabled: true}
 	createRouteTargetPoolRow(t, database, listener.ID, "/passive", nil, badBackend, goodBackend)
 
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)

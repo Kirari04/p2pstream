@@ -20,7 +20,7 @@ For a **new installation**, with Docker, Compose, and curl already installed:
 curl -fsSL https://raw.githubusercontent.com/Kirari04/p2pstream/main/scripts/setup-server.sh | sh
 ```
 
-This creates `./p2pstream/compose.yaml` and a private `.env`, starts the server, and prints the management URL and initial admin setup token. It refuses an existing deployment directory, container, or data volume; existing installations use the normal upgrade commands below.
+This creates `./p2pstream/compose.yaml` and a private `.env`, starts the server, and prints the local management URL for first login. It refuses an existing deployment directory, container, or data volume; existing installations use the normal upgrade commands below.
 
 By default it asks [ipify](https://www.ipify.org/) directly, bypassing configured HTTP proxies, for the host's public IPv4 address and falls back to a local IPv4 address. For a domain, or to skip that lookup, supply the address yourself:
 
@@ -38,7 +38,7 @@ Use `--directory`, `--http-port`, `--https-port`, or `--management-port` to over
 
 Each script URL becomes available when the helper reaches that release channel. If it has not been published there yet, use the manual two-file setup below. The `setup-server.sh` release asset is the same channel installer: it installs the current stable image by default, or current staging with `--channel staging`, rather than pinning the release it was downloaded from. Use the manual path with an exact image tag or digest when a fixed version is needed.
 
-Keep using the deployment directory printed by the script for later Compose commands. If a download, startup, or readiness check fails, the generated files and data remain there. Resolve the reported Docker, port, or configuration error, then run `docker compose pull p2pstream && docker compose up -d p2pstream` from that directory. The first-run token is saved as `MANAGEMENT_SETUP_TOKEN` in the private `.env`; keep it private. Rerunning the fresh-install helper deliberately refuses those existing files and resources. There is no need to delete the data volume to resume.
+Keep using the deployment directory printed by the script for later Compose commands. If a download, startup, or readiness check fails, the generated files and data remain there. Resolve the reported Docker, port, or configuration error, then run `docker compose pull p2pstream && docker compose up -d p2pstream` from that directory. The generated `.env` publishes management on loopback. Open the printed local URL on the server or forward the management port over SSH, for example `ssh -L 8081:127.0.0.1:8081 user@your-server`. After creating the administrator, change `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS` if agents or operators need remote access, restrict access to trusted networks, and run `docker compose up -d p2pstream`. Rerunning the fresh-install helper deliberately refuses those existing files and resources. There is no need to delete the data volume to resume.
 
 ## Create two files manually
 
@@ -54,6 +54,7 @@ P2PSTREAM_IMAGE=ghcr.io/kirari04/p2pstream:latest
 P2PSTREAM_HTTP_PORT=80
 P2PSTREAM_HTTPS_PORT=443
 P2PSTREAM_MANAGEMENT_PORT=8081
+P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1
 ```
 
 Replace `your-server` with your reachable hostname or IP. Use `ghcr.io/kirari04/p2pstream:staging` for prereleases, or select an exact published version tag or digest. The [Docker reference](../reference/docker) describes the channels.
@@ -69,7 +70,7 @@ docker compose up -d
 docker compose logs -f p2pstream
 ```
 
-Open `https://your-server:8081`. The management server uses HTTPS by default. It creates a local management CA and server certificate under `/data/certs/management`; browsers warn until you trust that CA or place management behind trusted TLS. The startup log contains the initial admin setup token unless you supplied `MANAGEMENT_SETUP_TOKEN`.
+Open `https://localhost:8081` on the server or through SSH port forwarding. The management server uses HTTPS by default. It creates a local management CA and server certificate under `/data/certs/management`; browsers warn until you trust that CA or place management behind trusted TLS. Create the first administrator before changing the management bind address for remote access.
 
 ## Configure and upgrade
 
@@ -91,8 +92,8 @@ If an old server updater still manages the deployment, follow [its transition pr
 The first browser visit should show **Setup admin**. After setup, **Overview** should load. **Proxy -> Listeners** shows the seeded `public-http` and `public-https` listeners. Open their shared published default site under **Proxy -> Sites** to inspect its welcome route and static target. Create a separate draft site for your application's hostnames, configure its routes inside the site workspace, review readiness, and publish when ready.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/first_login_setup_admin.png" alt="p2pstream Setup Admin screen showing setup token, username, password, and confirm password fields">
-  <figcaption>The first-run setup screen appears only before the initial admin user exists. Use the setup token from the configured environment or server startup log.</figcaption>
+  <img src="../assets/new/first_login_setup_admin.png" alt="p2pstream Setup Admin screen with username and password fields">
+  <figcaption>Use the first-run setup screen to create the initial administrator.</figcaption>
 </figure>
 
 Default sites handle hostnames that no named site owns. A published named site keeps its own routing boundary, including when a path has no matching route. See [Sites](../reference/sites) for listener assignments, publication, and migration of older routing configurations.

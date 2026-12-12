@@ -423,6 +423,22 @@ export function buildTrafficFlowGraph(input: {
   return { nodes: positioned, nodeByKey, edges: uniqueEdges };
 }
 
+/**
+ * Closes horizontal gaps left by stage columns with no nodes (for example no
+ * rate limit or cache step), so the diagram fits the canvas at a readable zoom.
+ */
+export function compactTrafficFlowColumns(layout: TrafficFlowGraph): TrafficFlowGraph {
+  const columns = [...new Set(layout.nodes.map((node) => node.column))].sort((a, b) => a - b);
+  const xByColumn = new Map(columns.map((column, rank) => [column, COLUMN_X[rank] ?? COLUMN_X[0]]));
+  if (layout.nodes.every((node) => node.x === xByColumn.get(node.column))) return layout;
+  const nodes = layout.nodes.map((node) => ({ ...node, x: xByColumn.get(node.column) ?? node.x }));
+  return {
+    nodes,
+    nodeByKey: new Map(nodes.map((node) => [node.key, node])),
+    edges: layout.edges,
+  };
+}
+
 export function buildTrafficFlowEdgeRoutes(layout: TrafficFlowGraph): Map<string, EdgeRouteGeometry> {
   const routes = new Map<string, EdgeRouteGeometry>();
   for (const edge of layout.edges) {

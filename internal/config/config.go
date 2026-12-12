@@ -41,7 +41,6 @@ type Config struct {
 	ManagementTLSMode                 string `env:"MANAGEMENT_TLS_MODE" envDefault:"auto"`
 	ManagementAllowInsecureHTTP       bool   `env:"MANAGEMENT_ALLOW_INSECURE_HTTP" envDefault:"false"`
 	ManagementPublicURL               string `env:"MANAGEMENT_PUBLIC_URL"`
-	ManagementSetupToken              string `env:"MANAGEMENT_SETUP_TOKEN"`
 	ManagementTrustedProxyCIDRs       string `env:"MANAGEMENT_TRUSTED_PROXY_CIDRS"`
 	ManagementClientIPHeader          string `env:"MANAGEMENT_CLIENT_IP_HEADER" envDefault:"X-Forwarded-For"`
 	ManagementClientIPMode            string `env:"MANAGEMENT_CLIENT_IP_MODE" envDefault:"trusted_chain"`
@@ -243,7 +242,6 @@ func validateManagementTLSConfig(cfg *Config) error {
 	cfg.ManagementTLSClientCAFile = strings.TrimSpace(cfg.ManagementTLSClientCAFile)
 	cfg.ManagementTLSMode = strings.ToLower(strings.TrimSpace(cfg.ManagementTLSMode))
 	cfg.ManagementPublicURL = strings.TrimSpace(cfg.ManagementPublicURL)
-	cfg.ManagementSetupToken = strings.TrimSpace(cfg.ManagementSetupToken)
 	cfg.ManagementTrustedProxyCIDRs = strings.TrimSpace(cfg.ManagementTrustedProxyCIDRs)
 	cfg.ManagementClientIPHeader = strings.TrimSpace(cfg.ManagementClientIPHeader)
 	cfg.ManagementClientIPMode = strings.ToLower(strings.TrimSpace(cfg.ManagementClientIPMode))
@@ -271,9 +269,6 @@ func validateManagementTLSConfig(cfg *Config) error {
 	cfg.BootstrapAgentID = strings.TrimSpace(cfg.BootstrapAgentID)
 	cfg.BootstrapAgentName = strings.TrimSpace(cfg.BootstrapAgentName)
 	cfg.BootstrapAgentToken = strings.TrimSpace(cfg.BootstrapAgentToken)
-	if err := validateConfiguredSecret("MANAGEMENT_SETUP_TOKEN", cfg.ManagementSetupToken); err != nil {
-		return err
-	}
 	if err := validateConfiguredSecret("BOOTSTRAP_AGENT_TOKEN", cfg.BootstrapAgentToken); err != nil {
 		return err
 	}

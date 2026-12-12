@@ -3,20 +3,19 @@ import { Check as CheckIcon } from "@lucide/vue";
 import { MoreHorizontal as MoreIcon } from "@lucide/vue";
 import { Plus as PlusIcon } from "@lucide/vue";
 import { RefreshCw as RefreshIcon } from "@lucide/vue";
-import { NAlert, NButton, NButtonGroup, NCheckbox, NDataTable, NDrawer, NDrawerContent, NDropdown, NInput, NInputNumber, NModal, NTag, useNotification } from "naive-ui";
+import { NButton, NButtonGroup, NCheckbox, NDataTable, NDrawer, NDrawerContent, NDropdown, NInput, NInputNumber, NModal, NTag, useNotification } from "naive-ui";
 import type { DataTableColumns, DropdownOption } from "naive-ui";
 import { computed, h, inject, onMounted, reactive, ref } from "vue";
 import { localManagementClient } from "@/api/managementClient";
 import DisabledHint from "@/components/DisabledHint.vue";
-import EmptyState from "@/components/EmptyState.vue";
+import EmptyState from "@/components/kit/EmptyState.vue";
+import PageHeader from "@/components/kit/PageHeader.vue";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
-import PageHeader from "@/components/ui/PageHeader.vue";
-import SectionCard from "@/components/ui/SectionCard.vue";
 import { environmentsKey, isBusyKey, reloadEnvironmentsKey } from "@/composables/managementContextKeys";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { BUSY_REASON } from "@/lib/disabledReasons";
 import { diagnosticExcerpt, diagnosticInspectionText } from "@/lib/diagnosticText";
-import { editorDrawerWidth, modalCardStyle, modalScrollableContentStyle, naiveTagType } from "@/lib/naiveUi";
+import { editorDrawerWidth, modalCardStyle, naiveTagType } from "@/lib/naiveUi";
 import type {
   Agent,
   Environment,
@@ -82,7 +81,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
   {
     title: "Environment",
     key: "environment",
-    minWidth: 220,
+    minWidth: 300,
     render: (environment) => h("div", { class: "layout-grid space-xs min-width-zero" }, [
       h("bdi", {
         class: "clip-text weight-medium base-text",
@@ -115,7 +114,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
   {
     title: "Trust & certificate",
     key: "trust",
-    minWidth: 220,
+    minWidth: 320,
     render: (environment) => h("div", { class: "layout-grid min-width-zero space-xs" }, [
       h(NTag, { size: "small", bordered: false, type: naiveTagType(trustSeverity(environment.trustState)), class: "fit-width" }, {
         default: () => trustLabel(environment.trustState),
@@ -137,7 +136,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
   {
     title: "Reachability",
     key: "testResult",
-    minWidth: 190,
+    minWidth: 230,
     render: (environment) => h("div", { class: "layout-grid min-width-zero space-xs", "aria-live": "polite" }, [
       h(
         NTag,
@@ -145,7 +144,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
         { default: () => testResultLabel(environment) },
       ),
       testResultCheckedAt(environment)
-        ? h("p", { class: "copy-xs muted-text" }, `Checked ${formatDate(testResultCheckedAt(environment))}`)
+        ? h("p", { class: "mono-text copy-xs base-text" }, formatDate(testResultCheckedAt(environment)))
         : null,
       testResultMessage(environment)
         ? h(
@@ -163,11 +162,10 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
   {
     title: "Actions",
     key: "actions",
-    width: 170,
+    width: 290,
     align: "right",
-    fixed: "right",
-    render: (environment) => h("div", { class: "layout-row wrap-items align-center align-end-row space-sm" }, [
-      environmentNeedsCertificateAction(environment) ? h(NButton, {
+    render: (environment) => h("div", { class: "layout-row align-center align-end-row space-sm" }, [
+      h(NButton, {
         secondary: true,
         size: "small",
         "aria-label": `${environmentCertificateActionLabel(environment)} for ${safeEnvironmentName(environment)}`,
@@ -178,7 +176,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
           ? h(CheckIcon, { class: "icon-sm" })
           : h(RefreshIcon, { class: "icon-sm" }),
         default: () => environmentCertificateActionLabel(environment),
-      }) : null,
+      }),
       h(
         DisabledHint,
         { disabled: Boolean(testEnvironmentDisabledReason(environment)), reason: testEnvironmentDisabledReason(environment) },
@@ -195,7 +193,7 @@ const environmentColumns = computed<DataTableColumns<Environment>>(() => [
       ),
       h(NDropdown, {
         trigger: "click",
-        options: environmentMenuOptions(environment),
+        options: environmentMenuOptions(),
         show: activeEnvironmentMenuId.value === environmentKey(environment),
         menuProps: () => ({
           id: environmentMenuId(environment),
@@ -307,22 +305,22 @@ function runEnvironmentCertificateAction(environment: Environment) {
   void discoverCertificate(environment);
 }
 
-function environmentNeedsCertificateAction(environment: Environment): boolean {
-  return environmentCertificateAction(environment) === "trust" || !certificateForEnvironment(environment);
-}
-
-function environmentMenuOptions(environment: Environment): DropdownOption[] {
+function environmentMenuOptions(): DropdownOption[] {
   const disabled = Boolean(busyDisabledReason.value);
-  const props = { role: "menuitem", "aria-disabled": disabled ? "true" : "false" } as const;
-  const options: DropdownOption[] = [];
-  if (!environmentNeedsCertificateAction(environment)) {
-    options.push({ label: environmentCertificateActionLabel(environment), key: "certificate", disabled, props });
-  }
-  options.push(
-    { label: "Edit environment", key: "edit", disabled, props },
-    { label: "Delete environment", key: "delete", disabled, props },
-  );
-  return options;
+  return [
+    {
+      label: "Edit environment",
+      key: "edit",
+      disabled,
+      props: { role: "menuitem", "aria-disabled": disabled ? "true" : "false" },
+    },
+    {
+      label: "Delete environment",
+      key: "delete",
+      disabled,
+      props: { role: "menuitem", "aria-disabled": disabled ? "true" : "false" },
+    },
+  ];
 }
 
 function environmentMenuId(environment: Environment): string {
@@ -330,10 +328,6 @@ function environmentMenuId(environment: Environment): string {
 }
 
 function handleEnvironmentMenuSelect(environment: Environment, key: string) {
-  if (key === "certificate") {
-    runEnvironmentCertificateAction(environment);
-    return;
-  }
   if (key === "edit") {
     openEditEnvironment(environment);
     return;
@@ -371,7 +365,7 @@ async function submitEnvironment() {
 
 async function deleteEnvironment(environment: Environment) {
   const confirmed = await confirmDialog.confirm(
-    "Delete environment",
+    "Delete Environment",
     `Delete "${diagnosticInspectionText(environment.name)}"? This removes the saved endpoint and access token from this instance.`,
     "Delete",
   );
@@ -589,21 +583,25 @@ function certificateSubject(cert: EnvironmentCertificate | undefined): string {
   return diagnosticInspectionText(cert.subject || cert.dnsNames[0] || cert.ipAddresses[0] || "Unknown subject");
 }
 
-function certificateSanNames(cert: EnvironmentCertificate | undefined): string[] {
-  if (!cert) return [];
-  return [...cert.dnsNames, ...cert.ipAddresses].map(diagnosticInspectionText);
+function certificateSanSummary(cert: EnvironmentCertificate | undefined): string {
+  if (!cert) return "";
+  const names = [...cert.dnsNames, ...cert.ipAddresses];
+  if (!names.length) return "";
+  const safeNames = names.map(diagnosticInspectionText);
+  if (safeNames.length <= 2) return safeNames.join(", ");
+  return `${safeNames.slice(0, 2).join(", ")} +${safeNames.length - 2}`;
 }
 
 function formatFingerprint(value: string): string {
   const normalized = value.replaceAll(":", "").trim().toUpperCase();
-  if (!normalized) return "—";
+  if (!normalized) return "-";
   if (normalized.length <= 28) return normalized;
   return `${normalized.slice(0, 12)}...${normalized.slice(-12)}`;
 }
 
 function formatFullFingerprint(value: string): string {
   const normalized = value.replaceAll(":", "").trim().toUpperCase();
-  if (!normalized) return "—";
+  if (!normalized) return "-";
   return normalized.match(/.{1,2}/g)?.join(":") ?? normalized;
 }
 
@@ -623,24 +621,23 @@ function handleTrustModalUpdate(show: boolean) {
 </script>
 
 <template>
-  <div class="stack-xl">
-    <PageHeader title="Environments" description="Remote management endpoints, routing, and certificate trust.">
+  <div class="settings-data-page">
+    <PageHeader title="Environments" class="settings-data-header">
       <template #actions>
         <DisabledHint :disabled="Boolean(busyDisabledReason)" :reason="busyDisabledReason">
           <NButton type="primary" size="small" :disabled="Boolean(busyDisabledReason)" @click="openCreateEnvironment">
             <template #icon><PlusIcon class="icon-sm" /></template>
-            Add environment
+            Add Environment
           </NButton>
         </DisabledHint>
       </template>
     </PageHeader>
 
-    <NAlert v-if="operationError" type="error" :bordered="false">
+    <div v-if="operationError" class="round-md framed error-border panel-bg pad-lg copy-sm error-text">
       <bdi dir="ltr">{{ diagnosticInspectionText(operationError) }}</bdi>
-    </NAlert>
+    </div>
 
-    <SectionCard title="Registered environments" description="Trust and reachability are checked independently for every endpoint." flush>
-      <template #badge><NTag size="small" :bordered="false">{{ environments.length }}</NTag></template>
+    <section class="surface-card hide-overflow">
       <NDataTable
         v-if="environments.length || isLoading"
         :columns="environmentColumns"
@@ -648,32 +645,31 @@ function handleTrustModalUpdate(show: boolean) {
         :row-key="environmentRowKey"
         :pagination="false"
         :bordered="false"
-       
-        :scroll-x="800"
+        :single-line="false"
+        :scroll-x="1140"
         :loading="isLoading"
         size="small"
       />
       <EmptyState
         v-else
+        compact
         title="No remote environments"
         description="Add an environment to operate another p2pstream instance from this management panel."
-        action-label="Add environment"
-        @action="openCreateEnvironment"
       />
-    </SectionCard>
+    </section>
 
     <NDrawer
       v-model:show="isEnvironmentModalOpen"
       placement="right"
       :width="editorDrawerWidth('42rem')"
-      :aria-label="environmentForm.id ? 'Edit environment' : 'Add environment'"
+      :aria-label="environmentForm.id ? 'Edit Environment' : 'Add Environment'"
       class="editor-drawer"
     >
-      <NDrawerContent :title="environmentForm.id ? 'Edit environment' : 'Add environment'" closable>
+      <NDrawerContent :title="environmentForm.id ? 'Edit Environment' : 'Add Environment'" closable>
       <form class="editor-drawer-form layout-grid space-lg" @submit.prevent="submitEnvironment">
         <label class="layout-grid space-xs copy-xs weight-medium label-case letter-wide muted-text">
           Name
-          <NInput v-model:value="environmentForm.name" size="small" placeholder="Production" required />
+          <NInput v-model:value="environmentForm.name" size="small" required />
         </label>
         <label class="layout-grid space-xs copy-xs weight-medium label-case letter-wide muted-text">
           Management URL
@@ -692,45 +688,31 @@ function handleTrustModalUpdate(show: boolean) {
               {{ option.label }}
             </NButton>
           </NButtonGroup>
-          <span class="copy-xs weight-normal muted-text">
-            {{ environmentForm.transport === EnvironmentTransport.AGENT
-              ? "Requests are relayed through a connected local agent."
-              : "This instance connects to the management URL directly." }}
-          </span>
         </div>
         <label v-if="environmentForm.transport === EnvironmentTransport.AGENT" class="layout-grid space-xs copy-xs weight-medium label-case letter-wide muted-text">
-          Local agent
+          Local Agent
           <AccessibleSelect v-model:value="environmentForm.agentId" accessible-label="Local agent" size="small" :options="localAgentOptions" required />
         </label>
         <label class="layout-grid space-xs copy-xs weight-medium label-case letter-wide muted-text">
-          Access token
+          Access Token
           <NInput
             v-model:value="environmentForm.accessToken"
-            type="password"
-            show-password-on="click"
             size="small"
-            autocomplete="off"
             :placeholder="environmentForm.id ? 'Leave blank to keep existing token' : 'p2pat_...'"
             :required="!environmentForm.id"
           />
         </label>
         <label class="layout-grid space-xs copy-xs weight-medium label-case letter-wide muted-text">
-          Response header timeout
-          <NInputNumber :show-button="false" v-model:value="environmentForm.responseHeaderTimeoutMillis" size="small" :min="1000" :max="300000" placeholder="10000" required>
-            <template #suffix>ms</template>
-          </NInputNumber>
-          <span class="copy-xs weight-normal muted-text">Between 1,000 and 300,000 ms.</span>
+          Response Header Timeout
+          <NInputNumber :show-button="false" v-model:value="environmentForm.responseHeaderTimeoutMillis" size="small" :min="1000" :max="300000" required />
         </label>
-        <div class="layout-grid space-2xs">
-          <NCheckbox v-model:checked="environmentForm.enabled">
-            Enabled
-          </NCheckbox>
-          <span class="copy-xs muted-text">Disabled environments stay registered but cannot be selected or proxied.</span>
-        </div>
+        <NCheckbox v-model:checked="environmentForm.enabled">
+          Enabled
+        </NCheckbox>
         <div class="editor-drawer-actions margin-top-lg layout-row align-end-row space-md">
           <NButton secondary attr-type="button" @click="isEnvironmentModalOpen = false">Cancel</NButton>
           <NButton type="primary" attr-type="submit" :disabled="Boolean(busyDisabledReason)">
-            {{ environmentForm.id ? 'Save changes' : 'Create environment' }}
+            {{ environmentForm.id ? 'Save Changes' : 'Create Environment' }}
           </NButton>
         </div>
       </form>
@@ -739,16 +721,14 @@ function handleTrustModalUpdate(show: boolean) {
     <NModal
       :show="Boolean(certificateTrustEnvironment)"
       preset="card"
-      title="Trust certificate"
+      title="Trust Certificate"
       :style="modalCardStyle('34rem')"
-      :content-style="modalScrollableContentStyle()"
       :bordered="false"
       @update:show="handleTrustModalUpdate"
     >
       <div class="layout-grid space-xl">
         <p class="copy-sm line-normal muted-text">
-          Compare this SHA-256 fingerprint with the certificate on the remote server through a trusted channel
-          before approving it. Discovery alone does not verify the server's identity.
+          Compare this full SHA-256 fingerprint with the certificate on the remote server through a trusted channel before trusting it.
         </p>
         <div class="round-md framed frame-standard muted-bg pad-lg">
           <div class="layout-grid space-lg">
@@ -759,7 +739,7 @@ function handleTrustModalUpdate(show: boolean) {
               </p>
             </div>
             <div class="layout-grid space-2xs">
-              <p class="copy-xs weight-medium label-case letter-wide muted-text">SHA-256 fingerprint</p>
+              <p class="copy-xs weight-medium label-case letter-wide muted-text">SHA-256 Fingerprint</p>
               <code
                 class="flow-box max-full wrap-anywhere round-md framed frame-standard panel-bg pad-x-md pad-y-sm mono-text copy-xs line-relaxed label-case letter-wide base-text"
                 :title="certificateTrustFingerprint"
@@ -779,22 +759,14 @@ function handleTrustModalUpdate(show: boolean) {
                 {{ diagnosticInspectionText(certificateTrustCertificate.issuer) }}
               </p>
             </div>
-            <div v-if="certificateSanNames(certificateTrustCertificate).length" class="layout-grid space-xs">
+            <div v-if="certificateSanSummary(certificateTrustCertificate)" class="layout-grid space-2xs">
               <p class="copy-xs weight-medium label-case letter-wide muted-text">Names</p>
-              <div class="layout-row wrap-items space-xs">
-                <NTag
-                  v-for="name in certificateSanNames(certificateTrustCertificate)"
-                  :key="name"
-                  size="small"
-                  :bordered="false"
-                  class="tag-wrap max-full mono-text"
-                >
-                  {{ name }}
-                </NTag>
-              </div>
+              <p class="clip-text copy-sm base-text" :title="certificateSanSummary(certificateTrustCertificate)">
+                {{ certificateSanSummary(certificateTrustCertificate) }}
+              </p>
             </div>
             <div class="layout-grid space-2xs">
-              <p class="copy-xs weight-medium label-case letter-wide muted-text">Valid until</p>
+              <p class="copy-xs weight-medium label-case letter-wide muted-text">Valid Until</p>
               <p class="mono-text copy-xs base-text">
                 {{ formatDate(certificateTrustCertificate?.notAfterUnixMillis) }}
               </p>
@@ -809,10 +781,23 @@ function handleTrustModalUpdate(show: boolean) {
             :disabled="Boolean(busyDisabledReason) || !certificateTrustFingerprint"
             @click="confirmTrustCertificate"
           >
-            Trust certificate
+            Trust Certificate
           </NButton>
         </div>
       </div>
     </NModal>
   </div>
 </template>
+
+<style scoped>
+
+.settings-data-page {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.settings-data-header {
+  margin-bottom: 0;
+}
+</style>

@@ -10,7 +10,7 @@ p2pstream is a self-hosted public reverse proxy with a web management UI, option
 
 Prerequisites: Linux amd64/arm64 and Docker Engine with Compose. The optional one-command setup also requires curl. See [Docker installation](https://docs.docker.com/engine/install/).
 
-For a new installation, the optional setup script creates the two files, detects an IPv4 address, starts Compose, and prints the management URL and initial setup token:
+For a new installation, the optional setup script creates the two files, detects an IPv4 address, starts Compose, and prints the local management URL for first login:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kirari04/p2pstream/main/scripts/setup-server.sh | sh
@@ -18,12 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/Kirari04/p2pstream/main/scripts/set
 
 Add `sh -s -- --host proxy.example.com` in place of `sh` to use your domain. The script refuses existing deployments; it does not install Docker or change firewall rules. See the [quickstart](docs/getting-started/quickstart.md#optional-one-command-setup) for staging and port overrides.
 
-The script URL becomes available when the helper reaches that release channel. Until then, use the two-file setup below. Run later Compose commands from the deployment directory printed by the helper; its private `.env` also retains the initial setup token.
+The script URL becomes available when the helper reaches that release channel. Until then, use the two-file setup below. Run later Compose commands from the deployment directory printed by the helper; its private `.env` binds the management port to loopback for first login. Use SSH port forwarding to set up a remote server.
 
 Or set up the files yourself. Save [compose.yaml](compose.yaml) and [.env.example](.env.example) in one directory, naming the latter `.env`. Set your address in `.env`:
 
 ```dotenv
 MANAGEMENT_PUBLIC_URL=https://your-server:8081
+P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1
 ```
 
 Then start the server from that directory:
@@ -35,13 +36,7 @@ docker compose logs -f p2pstream
 
 That's the complete installation: `compose.yaml` and `.env`. No installer, Python, host updater, or `release.json` is required. The image defaults to `ghcr.io/kirari04/p2pstream:latest`. To use staging, set `P2PSTREAM_IMAGE=ghcr.io/kirari04/p2pstream:staging` in `.env`; an exact release tag or digest works too. See the [quickstart](docs/getting-started/quickstart.md) for the copyable files and port settings.
 
-Open the management UI:
-
-```text
-https://your-server:8081
-```
-
-`your-server` must match the externally reachable hostname or IP address, and should match `MANAGEMENT_PUBLIC_URL` in `.env`.
+Open `https://localhost:8081` on the server or through SSH port forwarding for first login. Set `MANAGEMENT_PUBLIC_URL` to the hostname or IP agents will use when you enable remote management access.
 
 ## First Login
 
@@ -143,7 +138,7 @@ make docker-smoke
 
 Without an explicit `AGENT_TOKEN`, these targets use Python 3 to generate a random 256-bit token once at `${CONFIG_DIR:-p2pstream-data}/.local-dev/agent-token`. Its directory is private (`0700`) and the token file is `0600`, ignored by Git, and published atomically without printing the credential. Keep this file with your development database: bootstrap startup updates the stored agent token hash, so deleting the file or changing from an explicit token to the generated default changes that agent's credential on the next start. The first upgrade from the old public development fallback intentionally replaces that insecure token once. An explicit `AGENT_TOKEN` (at least 32 characters) always takes precedence and is never written to this file. Unsafe or malformed saved files cause an error rather than silent replacement.
 
-Browser test and documentation screenshot runners generate separate setup, agent, and administrator credentials per invocation and share them through the runner environment with their backend and workers. Helpers require those values and have no static fallback. Fixture listeners bind loopback; disposable databases keep the production welcome seed but disable its default public listeners before any socket opens. Tests explicitly enable their own loopback listeners. `bun run e2e:sites` uses only a built UI and a disposable Go server in a private temporary directory; run `bun run build` first. The default E2E and screenshot configurations also start Vite. Treat retained traces and test reports as private: they can contain credentials from that disposable run.
+Browser test and documentation screenshot runners generate separate agent and administrator credentials per invocation and share them through the runner environment with their backend and workers. Helpers require those values and have no static fallback. Fixture listeners bind loopback; disposable databases keep the production welcome seed but disable its default public listeners before any socket opens. Tests explicitly enable their own loopback listeners. `bun run e2e:sites` uses only a built UI and a disposable Go server in a private temporary directory; run `bun run build` first. The default E2E and screenshot configurations also start Vite. Treat retained traces and test reports as private: they can contain credentials from that disposable run.
 
 `make verify` is a clean-tree CI-style gate: run it with no staged, unstaged, or untracked files. It regenerates code and fails if generation leaves any tracked diff or untracked generated file, then runs installer syntax and lifecycle checks, Go tests and vet, management UI unit tests, typecheck, and production build. GitHub Actions runs those checks and also builds the runtime Docker image.
 

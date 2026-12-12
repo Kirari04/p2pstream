@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { LogOut as LogoutIcon, Menu as MenuIcon, RefreshCw as RefreshIcon } from "@lucide/vue";
+import { Menu as MenuIcon, PanelLeftOpen as ExpandIcon, RefreshCw as RefreshIcon, Search as SearchIcon } from "@lucide/vue";
 import { NAlert, NButton, NCard, NForm, NFormItem, NInput, NModal, NSkeleton, useMessage, useNotification } from "naive-ui";
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import DisabledHint from "@/components/DisabledHint.vue";
-import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
-import ManagementSidebar from "@/components/ui/ManagementSidebar.vue";
+import AppSidebar from "@/components/shell/AppSidebar.vue";
+import CommandPalette from "@/components/shell/CommandPalette.vue";
+import EnvironmentSwitcher from "@/components/shell/EnvironmentSwitcher.vue";
 import ThemeToggle from "@/components/ui/ThemeToggle.vue";
 import {
   type ManagementActionOptions,
@@ -24,6 +25,8 @@ import {
 } from "@/composables/managementContextKeys";
 import { useDashboardRefresh } from "@/composables/useDashboardRefresh";
 import { useManagementSession } from "@/composables/useManagementSession";
+import { useThemeMode } from "@/composables/useThemeMode";
+import { navigationCommandItems, navigationCommandPath, type CommandPaletteItem } from "@/lib/commandPalette";
 import { BUSY_REASON } from "@/lib/disabledReasons";
 import { messageFromError } from "@/lib/errors";
 import { managementBreadcrumbsForPath, managementRouteLabel } from "@/lib/managementNavigation";
@@ -31,6 +34,9 @@ import { managementBreadcrumbsForPath, managementRouteLabel } from "@/lib/manage
 const message = useMessage();
 const notification = useNotification();
 const route = useRoute();
+const router = useRouter();
+const { themeMode, setThemeMode } = useThemeMode();
+const commandShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘ K" : "Ctrl K";
 
 const session = useManagementSession();
 const {
@@ -67,11 +73,13 @@ const {
 const sidebarStorageKey = "p2pstream:management-sidebar-collapsed";
 const sidebarCollapsed = ref(loadSidebarPreference());
 const mobileNavigationOpen = ref(false);
+const commandPaletteOpen = ref(false);
 const mobileMenuButton = ref<HTMLButtonElement | null>(null);
+const expandSidebarButton = ref<HTMLButtonElement | null>(null);
 const mainContent = ref<HTMLElement | null>(null);
 const showNavigation = computed(() => Boolean(currentUser.value) && !isLoading.value && !setupState.value?.setupRequired);
 const pageLabel = computed(() => managementRouteLabel(route.path));
-const breadcrumbs = computed(() => managementBreadcrumbsForPath(route.path));
+const breadcrumbs = computed(() => managementBreadcrumbsForPath(route.path).filter((crumb) => crumb.path));
 let desktopNavigationQuery: MediaQueryList | undefined;
 
 function closeNavigationAtDesktop(event: MediaQueryListEvent | MediaQueryList) {
@@ -109,6 +117,15 @@ function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value;
 }
 
+async function toggleSidebarFromControl() {
+  toggleSidebar();
+  await nextTick();
+  const nextControl = sidebarCollapsed.value
+    ? expandSidebarButton.value
+    : document.querySelector<HTMLButtonElement>("#management-navigation .app-sidebar__collapse");
+  nextControl?.focus();
+}
+
 async function openMobileNavigation() {
   mobileNavigationOpen.value = true;
   await nextTick();
@@ -122,6 +139,11 @@ async function closeMobileNavigation() {
     await nextTick();
     mobileMenuButton.value?.focus();
   }
+}
+
+async function logoutFromSidebar() {
+  await closeMobileNavigation();
+  requestLogout();
 }
 
 // Provide state to views
@@ -229,16 +251,122 @@ provide(setProxyRunningKey, setProxyRunning);
 provide(runManagementActionKey, runManagementAction);
 provide(logoutKey, requestLogout);
 
+// Command palette ------------------------------------------------------------
+
+const commandItems = computed<CommandPaletteItem[]>(() => {
+  const items: CommandPaletteItem[] = [...navigationCommandItems(route.path)];
+
+  for (const option of environmentSelectOptions.value) {
+    items.push({
+      id: `environment:${option.value}`,
+      title: option.label,
+      group: "Switch environment",
+      keywords: ["environment", "scope", "switch"],
+      current: option.value === selectedEnvironmentId.value,
+      disabled: option.disabled,
+      disabledReason: option.disabled ? "Environment is disabled or not trusted." : undefined,
+    });
+  }
+
+  const themes = [
+    { mode: "system", title: "Use system theme" },
+    { mode: "light", title: "Use light theme" },
+    { mode: "dark", title: "Use dark theme" },
+  ] as const;
+  for (const theme of themes) {
+    items.push({
+      id: `theme:${theme.mode}`,
+      title: theme.title,
+      group: "Appearance",
+      keywords: ["theme", "appearance", "color", theme.mode],
+      current: themeMode.value === theme.mode,
+    });
+  }
+
+  items.push({
+    id: "action:refresh",
+    title: "Refresh dashboard and proxy configuration",
+    group: "Actions",
+    keywords: ["reload", "refresh", "data"],
+    disabled: Boolean(refreshDisabledReason.value),
+    disabledReason: refreshDisabledReason.value || undefined,
+  });
+  items.push({
+    id: "action:toggle-sidebar",
+    title: sidebarCollapsed.value ? "Expand navigation" : "Collapse navigation",
+    group: "Actions",
+    keywords: ["sidebar", "navigation", "collapse", "expand"],
+  });
+  items.push({
+    id: "action:logout",
+    title: "Log out…",
+    group: "Session",
+    keywords: ["logout", "sign out", "session"],
+    disabled: isBusy.value,
+    disabledReason: isBusy.value ? BUSY_REASON : undefined,
+  });
+
+  return items;
+});
+
+function runCommand(item: CommandPaletteItem) {
+  const path = navigationCommandPath(item.id);
+  if (path) {
+    void router.push(path);
+    return;
+  }
+  if (item.id.startsWith("environment:")) {
+    selectedEnvironmentId.value = item.id.slice("environment:".length);
+    return;
+  }
+  if (item.id.startsWith("theme:")) {
+    setThemeMode(item.id.slice("theme:".length) as "system" | "light" | "dark");
+    return;
+  }
+  switch (item.id) {
+    case "action:refresh":
+      void loadDashboard();
+      break;
+    case "action:toggle-sidebar":
+      toggleSidebar();
+      break;
+    case "action:logout":
+      requestLogout();
+      break;
+    default:
+      break;
+  }
+}
+
+function openCommandPalette() {
+  if (!showNavigation.value) return;
+  mobileNavigationOpen.value = false;
+  commandPaletteOpen.value = true;
+}
+
+function handleGlobalKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
+    if (!showNavigation.value) return;
+    event.preventDefault();
+    if (commandPaletteOpen.value) {
+      commandPaletteOpen.value = false;
+    } else {
+      openCommandPalette();
+    }
+  }
+}
+
 onMounted(() => {
-  session.initializeSetupToken();
   desktopNavigationQuery = window.matchMedia("(min-width: 768px)");
   closeNavigationAtDesktop(desktopNavigationQuery);
   desktopNavigationQuery.addEventListener("change", closeNavigationAtDesktop);
+  window.addEventListener("keydown", handleGlobalKeydown);
   void bootstrap();
 });
 
 onBeforeUnmount(() => {
   desktopNavigationQuery?.removeEventListener("change", closeNavigationAtDesktop);
+  window.removeEventListener("keydown", handleGlobalKeydown);
 });
 
 watch(sidebarCollapsed, (collapsed) => {
@@ -264,28 +392,26 @@ watch(() => route.fullPath, async () => {
     @keydown.esc.capture="closeMobileNavigation"
   >
     <a href="#management-main" class="skip-link" :tabindex="mobileNavigationOpen ? -1 : undefined">Skip to main content</a>
-    <ManagementSidebar
+    <AppSidebar
       v-if="showNavigation"
       :collapsed="sidebarCollapsed"
       :mobile-open="mobileNavigationOpen"
       :username="currentUser?.username || 'Administrator'"
+      :logout-disabled-reason="busyDisabledReason"
       @close-mobile="closeMobileNavigation"
-      @toggle-collapsed="toggleSidebar"
+      @toggle-collapsed="toggleSidebarFromControl"
+      @logout="logoutFromSidebar"
     >
       <template #environment>
-        <label class="app-sidebar__environment-label">
-          <span>Environment</span>
-          <AccessibleSelect
-            v-model:value="selectedEnvironmentId"
-            accessible-label="Environment"
-            data-testid="environment-select-mobile"
-            size="small"
-            :options="environmentSelectOptions"
-            :title="`Selected environment: ${selectedEnvironmentLabel}`"
-          />
-        </label>
+        <EnvironmentSwitcher
+          v-model:value="selectedEnvironmentId"
+          test-id="environment-select"
+          :options="environmentSelectOptions"
+          :selected-label="selectedEnvironmentLabel"
+          :blocked-reason="selectedEnvironmentBlocked"
+        />
       </template>
-    </ManagementSidebar>
+    </AppSidebar>
 
     <div
       v-if="showNavigation && mobileNavigationOpen"
@@ -309,6 +435,9 @@ watch(() => route.fullPath, async () => {
             >
               <MenuIcon aria-hidden="true" />
             </button>
+            <button ref="expandSidebarButton" type="button" class="app-header__expand" aria-label="Expand navigation" title="Expand navigation" @click="toggleSidebarFromControl">
+              <ExpandIcon aria-hidden="true" />
+            </button>
             <nav class="app-breadcrumbs" aria-label="Breadcrumb">
               <ol>
                 <li v-for="(crumb, index) in breadcrumbs" :key="crumb.key">
@@ -330,56 +459,53 @@ watch(() => route.fullPath, async () => {
           </router-link>
 
           <div class="app-header__actions">
-            <div class="app-header__scope">
-              <span
-                v-if="showStagingIdentity"
-                class="app-release-channel"
-                data-testid="release-channel"
-                :title="`Staging prerelease ${releaseReference}`"
-              >
-                <span class="app-release-channel__signal" aria-hidden="true" />
-                Staging
-                <code>{{ releaseReference }}</code>
-              </span>
-              <label v-if="currentUser" class="app-env-label">
-                <span>Environment</span>
-                <AccessibleSelect
-                  v-model:value="selectedEnvironmentId"
-                  accessible-label="Environment"
-                  data-testid="environment-select"
-                  size="small"
-                  class="app-env-select"
-                  :options="environmentSelectOptions"
-                  :title="`Selected environment: ${selectedEnvironmentLabel}`"
-                />
-              </label>
-            </div>
+            <span
+              v-if="showStagingIdentity"
+              class="app-release-channel"
+              data-testid="release-channel"
+              :title="`Staging prerelease ${releaseReference}`"
+            >
+              <span class="app-release-channel__signal" aria-hidden="true" />
+              Staging
+              <code>{{ releaseReference }}</code>
+            </span>
+            <EnvironmentSwitcher
+              v-if="showNavigation"
+              v-model:value="selectedEnvironmentId"
+              class="app-header__environment"
+              test-id="environment-select-compact"
+              compact
+              :options="environmentSelectOptions"
+              :selected-label="selectedEnvironmentLabel"
+              :blocked-reason="selectedEnvironmentBlocked"
+            />
+            <button
+              v-if="showNavigation"
+              type="button"
+              class="app-command-button"
+              data-testid="command-palette-button"
+              aria-label="Search pages and actions"
+              aria-keyshortcuts="Control+K Meta+K"
+              @click="openCommandPalette"
+            >
+              <SearchIcon aria-hidden="true" />
+              <span class="app-command-button__label">Search</span>
+              <kbd class="app-command-button__kbd" aria-hidden="true">{{ commandShortcut }}</kbd>
+            </button>
             <div class="app-header__tools">
               <ThemeToggle />
               <DisabledHint v-if="currentUser" :disabled="Boolean(refreshDisabledReason)" :reason="refreshDisabledReason">
                 <NButton
                   quaternary
+                  class="app-header__tool"
                   size="small"
                   :loading="isRefreshing"
                   :disabled="Boolean(refreshDisabledReason)"
-                  aria-label="Refresh management data"
-                  title="Refresh management data"
+                  aria-label="Refresh dashboard and proxy configuration"
+                  title="Refresh dashboard and proxy configuration"
                   @click="() => loadDashboard()"
                 >
                   <template #icon><RefreshIcon class="icon-sm" /></template>
-                </NButton>
-              </DisabledHint>
-              <DisabledHint v-if="currentUser" :disabled="Boolean(busyDisabledReason)" :reason="busyDisabledReason">
-                <NButton
-                  quaternary
-                  size="small"
-                  :disabled="Boolean(busyDisabledReason)"
-                  aria-label="Log out"
-                  title="Log out"
-                  @click="requestLogout"
-                >
-                  <template #icon><LogoutIcon class="icon-sm" /></template>
-                  <span class="app-header__logout-label">Log out</span>
                 </NButton>
               </DisabledHint>
             </div>
@@ -395,55 +521,53 @@ watch(() => route.fullPath, async () => {
         {{ selectedEnvironmentBlocked }}
       </NAlert>
 
-      <div v-if="isLoading" class="layout-grid space-2xl mq-sm-cols-two mq-lg-cols-four">
-        <NCard v-for="i in 4" :key="i" :bordered="true">
-          <NSkeleton text width="40%" height="0.75rem" class="margin-bottom-md" />
-          <NSkeleton text width="70%" height="1.5rem" />
-        </NCard>
+      <div v-if="isLoading" class="management-loading" role="status">
+        <span class="visually-hidden">Loading management</span>
+        <NSkeleton aria-hidden="true" text width="10rem" height="1.125rem" />
       </div>
 
-      <div v-else-if="setupState?.setupRequired && setupState.setupAvailable" class="max-auth-width centered-block pad-y-4xl">
-        <NCard :bordered="false" class="surface-shadow">
-          <h1 class="margin-bottom-sm copy-2xl weight-semibold letter-normal">Setup admin</h1>
-          <p class="margin-bottom-xl copy-sm line-relaxed muted-text">Create the administrator account that will manage this p2pstream instance.</p>
-          <NForm :model="setupForm" class="layout-grid space-lg" @submit.prevent="submitSetup">
-              <NFormItem label="Username" path="username">
-                <NInput v-model:value="setupForm.username" autocomplete="username" placeholder="Choose an administrator name" />
-              </NFormItem>
-              <NFormItem label="Password" path="password">
-                <NInput v-model:value="setupForm.password" type="password" autocomplete="new-password" minlength="12" placeholder="At least 12 characters" />
-              </NFormItem>
-            <NButton type="primary" attr-type="submit" class="margin-top-lg fill-width" :loading="isBusy">
+      <div v-else-if="setupState?.setupRequired && setupState.setupAvailable" class="auth-panel">
+        <NCard size="small">
+          <h1>Setup Admin</h1>
+          <p>Create the first administrator for this p2pstream instance.</p>
+          <NForm :model="setupForm" @submit.prevent="submitSetup">
+            <NFormItem path="username">
+              <template #label><label for="setup-username">Username</label></template>
+              <NInput v-model:value="setupForm.username" :input-props="{ id: 'setup-username', autocomplete: 'username' }" placeholder="Choose an administrator name" />
+            </NFormItem>
+            <NFormItem path="password">
+              <template #label><label for="setup-password">Password</label></template>
+              <NInput v-model:value="setupForm.password" type="password" :minlength="12" :input-props="{ id: 'setup-password', autocomplete: 'new-password' }" placeholder="At least 12 characters" />
+            </NFormItem>
+            <NButton type="primary" attr-type="submit" class="fill-width" :loading="isBusy">
               Create administrator
             </NButton>
           </NForm>
         </NCard>
       </div>
 
-      <div v-else-if="setupState?.setupRequired" class="max-panel-width centered-block pad-y-4xl">
-        <NCard :bordered="false" class="surface-shadow">
-          <div class="status-lock-pill margin-bottom-md">
-            Setup locked
-          </div>
-          <h1 class="margin-bottom-sm copy-2xl weight-semibold letter-normal">Restart required</h1>
+      <div v-else-if="setupState?.setupRequired" class="auth-panel">
+        <NCard size="small">
+          <h1>Restart required</h1>
           <p class="wrap-anywhere copy-sm line-relaxed muted-text">
             {{ setupState.setupUnavailableReason || "Setup window expired; restart the server to retry setup." }}
           </p>
         </NCard>
       </div>
 
-      <div v-else-if="!currentUser && !isLoading" class="max-auth-width centered-block pad-y-4xl">
-        <NCard :bordered="false" class="surface-shadow">
-          <h1 class="margin-bottom-sm copy-2xl weight-semibold letter-normal">Log in</h1>
-          <p class="margin-bottom-xl copy-sm line-relaxed muted-text">Use your administrator credentials to open the management panel.</p>
-          <NForm :model="loginForm" class="layout-grid space-lg" @submit.prevent="submitLogin">
-              <NFormItem label="Username" path="username">
-                <NInput v-model:value="loginForm.username" autocomplete="username" placeholder="Administrator username" />
-              </NFormItem>
-              <NFormItem label="Password" path="password">
-                <NInput v-model:value="loginForm.password" type="password" autocomplete="current-password" placeholder="Password" />
-              </NFormItem>
-            <NButton type="primary" attr-type="submit" class="margin-top-lg fill-width" :loading="isBusy">
+      <div v-else-if="!currentUser" class="auth-panel">
+        <NCard size="small">
+          <h1>Log in</h1>
+          <NForm :model="loginForm" @submit.prevent="submitLogin">
+            <NFormItem path="username">
+              <template #label><label for="login-username">Username</label></template>
+              <NInput v-model:value="loginForm.username" :input-props="{ id: 'login-username', autocomplete: 'username' }" placeholder="Administrator username" />
+            </NFormItem>
+            <NFormItem path="password">
+              <template #label><label for="login-password">Password</label></template>
+              <NInput v-model:value="loginForm.password" type="password" :input-props="{ id: 'login-password', autocomplete: 'current-password' }" placeholder="Password" />
+            </NFormItem>
+            <NButton type="primary" attr-type="submit" class="fill-width" :loading="isBusy">
               Log in
             </NButton>
           </NForm>
@@ -453,6 +577,12 @@ watch(() => route.fullPath, async () => {
         <router-view v-else-if="canShowRouteContent"></router-view>
       </main>
     </div>
+
+    <CommandPalette
+      v-model:show="commandPaletteOpen"
+      :items="commandItems"
+      @run="runCommand"
+    />
 
     <NModal
       :show="isLogoutConfirmOpen && Boolean(currentUser)"
@@ -504,3 +634,28 @@ watch(() => route.fullPath, async () => {
     </NModal>
   </div>
 </template>
+
+<style scoped>
+.auth-panel {
+  width: min(100%, 24rem);
+  margin: clamp(1rem, 8vh, 5rem) auto 0;
+}
+
+.auth-panel h1 {
+  margin: 0 0 1rem;
+  color: var(--app-text);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.auth-panel p {
+  margin: -0.5rem 0 0.875rem;
+  color: var(--app-text-muted);
+  font-size: 0.8125rem;
+}
+
+.management-loading {
+  padding-block: 0.25rem;
+}
+</style>

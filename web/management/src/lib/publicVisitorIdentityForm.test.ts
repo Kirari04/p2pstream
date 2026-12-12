@@ -7,7 +7,10 @@ import {
   geoIpSettingsFormFromProto,
   geoIpSettingsPayloadFromForm,
   geoIpSettingsValidationReason,
+  formatRefreshTimestamp,
+  isRefreshStale,
   isValidCidr,
+  REFRESH_STALE_AFTER_MILLIS,
   trustedProxyCidrsCoverAddressFamily,
   trustedProxyCidrsFromText,
 } from "@/lib/publicVisitorIdentityForm";
@@ -128,5 +131,16 @@ describe("publicVisitorIdentityForm", () => {
     form.enabled = true;
     form.cidrsText = "0.0.0.0/1\n128.0.0.0/1";
     expect(customTrustedProxyValidationReason(form)).toContain("cannot cover every IPv4 or IPv6 address");
+  });
+
+  test("treats managed data as stale after a day without a successful refresh", () => {
+    const now = 1_800_000_000_000;
+    expect(isRefreshStale(undefined, now)).toBe(true);
+    expect(isRefreshStale(0n, now)).toBe(true);
+    expect(isRefreshStale(BigInt(now - REFRESH_STALE_AFTER_MILLIS), now)).toBe(false);
+    expect(isRefreshStale(BigInt(now - REFRESH_STALE_AFTER_MILLIS - 1), now)).toBe(true);
+    expect(formatRefreshTimestamp(undefined)).toBe("Never");
+    expect(formatRefreshTimestamp(0n)).toBe("Never");
+    expect(formatRefreshTimestamp(BigInt(now))).toBe(new Date(now).toLocaleString());
   });
 });

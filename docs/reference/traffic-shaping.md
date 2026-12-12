@@ -46,8 +46,8 @@ WHERE lower(key_parts_json) LIKE '%forwarded%'
 Byte rates and exempt bytes must be non-negative. Use realistic rates so operational debugging remains clear.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic policy Traffic shaper tab showing a filterable rule table with match and key, upload and download budget, scope, priority, state, and actions">
-  <figcaption>The dedicated Traffic shaper tab keeps bandwidth rules dense and scannable while the policy tabs and execution-order strip show their relationship to rate limits, routing, and cache.</figcaption>
+  <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic Policy Traffic Shaper tab showing a filterable rule table with match and key, upload and download budget, scope, priority, state, and actions">
+  <figcaption>The Traffic Shaper tab lists the configured bandwidth rules.</figcaption>
 </figure>
 
 <figure class="doc-screenshot">

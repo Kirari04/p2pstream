@@ -2,7 +2,7 @@
 import { useNarrowScreen } from "@/composables/useMediaQuery";
 import { computed, h, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { NAlert, NButton, NDataTable, NDrawer, NDrawerContent, NDropdown, NInput, NModal, NTab, NTabs, NTag } from "naive-ui";
+import { NAlert, NButton, NDataTable, NDrawer, NDrawerContent, NDropdown, NInput, NModal, NTag } from "naive-ui";
 import type { DataTableColumns, DropdownDividerOption, DropdownOption } from "naive-ui";
 import { Ban as BanIcon } from "@lucide/vue";
 import { Check as CheckIcon } from "@lucide/vue";
@@ -10,16 +10,19 @@ import { Copy as CopyIcon } from "@lucide/vue";
 import { Ellipsis as EllipsisIcon } from "@lucide/vue";
 import { Plus as PlusIcon } from "@lucide/vue";
 import { RefreshCw as RefreshIcon } from "@lucide/vue";
+import { TriangleAlert as WarningIcon } from "@lucide/vue";
 import { Search as SearchIcon } from "@lucide/vue";
 import { CircleX as TimesCircleIcon } from "@lucide/vue";
 import { Trash2 as TrashIcon } from "@lucide/vue";
 import { useManagementClient } from "@/composables/useManagementClient";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
 import DisabledHint from "@/components/DisabledHint.vue";
-import EmptyState from "@/components/EmptyState.vue";
+import EmptyState from "@/components/kit/EmptyState.vue";
 import MetricCard from "@/components/ui/MetricCard.vue";
 import MetricStrip from "@/components/ui/MetricStrip.vue";
-import PageHeader from "@/components/ui/PageHeader.vue";
+import AgentsPageHeader from "@/components/agents/AgentsPageHeader.vue";
+import type { AgentTone } from "@/lib/agentsPresentation";
+import "@/components/agents/agents.css";
 import SectionCard from "@/components/ui/SectionCard.vue";
 import AgentAvailabilityChart from "@/components/AgentAvailabilityChart.vue";
 import AgentEditorModal from "@/components/editors/AgentEditorModal.vue";
@@ -57,28 +60,7 @@ const managementClient = useManagementClient();
 const route = useRoute();
 const router = useRouter();
 
-const agentSections = [
-  {
-    key: "fleet",
-    label: "Fleet",
-    path: "/agent",
-    description: "Fleet state, availability, selectors, and agent lifecycle actions.",
-  },
-  {
-    key: "activity",
-    label: "Activity",
-    path: "/agent/activity",
-    description: "Runtime pressure, process metrics, and recent connection sessions.",
-  },
-  {
-    key: "updates",
-    label: "Updates",
-    path: "/agent/updates",
-    description: "Trusted releases, rollout safety, and managed agent update campaigns.",
-  },
-] as const;
-
-type AgentSectionKey = typeof agentSections[number]["key"];
+type AgentSectionKey = "fleet" | "activity";
 
 const dashboard = inject(dashboardKey, computed(() => null));
 const publicProxyConfig = inject(publicProxyConfigKey, computed(() => null));
@@ -139,6 +121,12 @@ const fleetStatusLabel = computed(() => {
   if (connectedAgentCount.value === 0 && enabledAgents.value > 0) return "Disconnected";
   return "Degraded";
 });
+const fleetHeaderStatus = computed<{ tone: AgentTone; label: string }>(() => ({
+  tone: fleetStatusType.value === "success" ? "ok" : fleetStatusType.value === "warning" ? "warn" : fleetStatusType.value === "error" ? "error" : "idle",
+  label: offlineEnabledAgents.value
+    ? `${offlineEnabledAgents.value} enabled agent${offlineEnabledAgents.value === 1 ? "" : "s"} offline`
+    : fleetStatusLabel.value,
+}));
 const fleetSummary = computed(() => {
   if (!totalAgents.value) return "Create an agent to connect private upstreams to this proxy.";
   if (!enabledAgents.value) return `${totalAgents.value} registered, all disabled.`;
@@ -164,10 +152,6 @@ function sampledMetric(label: string, value: bigint | undefined, unit: string, d
   return { label, value: `${bigIntLabel(value)}${unit}`, detail };
 }
 const activeAgentSection = computed<AgentSectionKey>(() => normalizeAgentSection(route.params.section));
-const activeAgentSectionMeta = computed(() =>
-  agentSections.find((section) => section.key === activeAgentSection.value) ?? agentSections[0],
-);
-
 type AgentStateFilter = "all" | "attention" | "version" | "connected" | "disabled";
 
 const agentSearch = ref("");
@@ -199,6 +183,11 @@ const investigatedAgent = computed(() => agents.value.find((agent) => agent.publ
 const filteredAgentConnections = computed(() => {
   if (!investigatedAgentPublicId.value) return recentAgentConnections.value;
   return recentAgentConnections.value.filter((session) => session.agentPublicId === investigatedAgentPublicId.value);
+});
+const suggestedActivityAgent = computed(() => {
+  const latest = recentAgentConnections.value.filter((session) => !session.active && session.agentPublicId)
+    .reduce<AgentConnectionSession | undefined>((latest, session) => !latest || session.disconnectedAtUnixMillis > latest.disconnectedAtUnixMillis ? session : latest, undefined);
+  return latest ? agents.value.find((agent) => agent.publicId === latest.agentPublicId) : undefined;
 });
 const activityAgentOptions = computed(() => agents.value.map((agent) => ({
   label: `${agent.name} · ${agent.publicId}`,
@@ -258,12 +247,6 @@ const uninstallSnippet = computed(() => {
 function normalizeAgentSection(value: unknown): AgentSectionKey {
   const section = Array.isArray(value) ? value[0] : value;
   return section === "activity" ? "activity" : "fleet";
-}
-
-async function selectAgentSection(value: string | number) {
-  const section = agentSections.find((item) => item.key === value);
-  if (!section || section.key === activeAgentSection.value) return;
-  await router.push(section.path);
 }
 
 const agentColumns = computed<DataTableColumns<Agent>>(() => compactLayout.value
@@ -1137,11 +1120,8 @@ async function copyUninstallSnippet() {
 </script>
 
 <template>
-  <div v-if="dashboard && status" class="agent-page">
-    <PageHeader title="Agents" :description="activeAgentSectionMeta.description">
-      <template #badge>
-        <NTag size="small" :bordered="false" :type="fleetStatusType">{{ fleetStatusLabel }}</NTag>
-      </template>
+  <div v-if="dashboard && status" class="agent-page agents-page">
+    <AgentsPageHeader :section="activeAgentSection" :status="fleetHeaderStatus">
       <template #actions>
         <DisabledHint :disabled="Boolean(busyDisabledReason)" :reason="busyDisabledReason">
           <NButton type="primary" size="small" :disabled="Boolean(busyDisabledReason)" @click="openAddAgentModal">
@@ -1150,55 +1130,53 @@ async function copyUninstallSnippet() {
           </NButton>
         </DisabledHint>
       </template>
-    </PageHeader>
+    </AgentsPageHeader>
 
-    <NTabs
-      class="agent-section-tabs"
-      type="line"
-      size="small"
-      :value="activeAgentSection"
-      @update:value="selectAgentSection"
-    >
-      <NTab
-        v-for="section in agentSections"
-        :key="section.key"
-        :name="section.key"
-        :tab="section.label"
-      />
-    </NTabs>
+    <template v-if="activeAgentSection === 'fleet'">
+      <dl class="agents-facts" aria-label="Fleet summary">
+        <div class="agents-fact">
+          <dt>Connected</dt>
+          <dd>{{ enabledAgents ? `${connectedAgentCount}/${enabledAgents}` : "—" }}</dd>
+          <span class="agents-fact__detail">{{ fleetSummary }}</span>
+        </div>
+        <div class="agents-fact">
+          <dt>Registered</dt><dd>{{ totalAgents }}</dd>
+          <span class="agents-fact__detail">{{ registeredDetail }}</span>
+        </div>
+        <div class="agents-fact">
+          <dt>Fleet uptime</dt><dd>{{ formatPercent(fleetUptime) }}</dd>
+          <span class="agents-fact__detail">{{ retentionDaysLabel }} retention</span>
+        </div>
+        <div class="agents-fact">
+          <dt>Disconnects · 24h</dt><dd>{{ recentDisconnects }}</dd>
+          <span class="agents-fact__detail">Longest live session {{ formatLongDuration(longestCurrentUptimeMillis) }}</span>
+        </div>
+        <div class="agents-fact">
+          <dt>Version drift</dt><dd>{{ totalAgents ? versionDriftCount : "—" }}</dd>
+          <span class="agents-fact__detail">{{ versionDriftDetail }}</span>
+        </div>
+      </dl>
+      <div v-if="offlineEnabledAgents" class="agents-next agents-next--warn">
+        <WarningIcon aria-hidden="true" />
+        <div class="agents-next__copy">
+          <p class="agents-next__title">{{ offlineEnabledAgents }} enabled agent{{ offlineEnabledAgents === 1 ? " is" : "s are" }} offline</p>
+          <p class="agents-next__detail">Routes that select only offline agents cannot reach their upstreams.</p>
+        </div>
+        <div class="agents-next__actions">
+          <NButton secondary size="small" @click="agentSearch = ''; agentStateFilter = 'attention'">Show offline agents</NButton>
+        </div>
+      </div>
+    </template>
 
-    <MetricStrip v-if="activeAgentSection === 'fleet'" label="Fleet summary" class="agent-fleet-strip">
-      <MetricCard
-        label="Fleet connection"
-        :value="enabledAgents ? `${connectedAgentCount}/${enabledAgents}` : '—'"
-        :tone="fleetStatusType === 'default' ? 'muted' : fleetStatusType"
-        :dot="Boolean(enabledAgents)"
-        :detail="fleetSummary"
-      />
-      <MetricCard label="Registered" :value="String(totalAgents)" :detail="registeredDetail" />
-      <MetricCard
-        label="Fleet uptime"
-        :value="formatPercent(fleetUptime)"
-        :detail="fleetUptime === null ? 'No uptime history yet' : `${retentionDaysLabel} retention`"
-      />
-      <MetricCard
-        label="Longest live session"
-        :value="formatLongDuration(longestCurrentUptimeMillis)"
-        :detail="longestCurrentUptimeMillis > 0 ? 'Current uptime' : 'No live session'"
-      />
-      <MetricCard
-        label="Recent disconnects"
-        :value="String(recentDisconnects)"
-        :tone="recentDisconnects ? 'warning' : 'default'"
-        detail="Last 24 hours"
-      />
-      <MetricCard
-        label="Version drift"
-        :value="totalAgents ? String(versionDriftCount) : '—'"
-        :tone="versionDriftCount ? 'warning' : 'default'"
-        :detail="versionDriftDetail"
-      />
-    </MetricStrip>
+    <div v-if="activeAgentSection === 'activity' && !investigatedAgentPublicId && suggestedActivityAgent" class="agents-next agents-next--warn">
+      <WarningIcon aria-hidden="true" />
+      <div class="agents-next__copy">
+        <p class="agents-next__title">Latest disconnect: <bdi>{{ diagnosticExcerpt(suggestedActivityAgent.name, 64).text }}</bdi></p>
+      </div>
+      <div class="agents-next__actions">
+        <NButton secondary size="small" @click="selectActivityAgent(suggestedActivityAgent.publicId)">Inspect availability</NButton>
+      </div>
+    </div>
 
     <AgentAvailabilityChart
       v-if="activeAgentSection === 'activity'"
