@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -218,7 +219,10 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// response binary and prevent clients from inferring a document type.
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(data)
+	w.Header().Set("Content-Disposition", `attachment; filename="status.pb"`)
+	// This POST returns a complete RPC result. Conditional and range headers
+	// must never turn a completed action into a partial or failed response.
+	http.ServeContent(w, &http.Request{Method: r.Method}, "status.pb", time.Time{}, bytes.NewReader(data))
 }
 
 func serve() error {

@@ -98,8 +98,19 @@ func TestCommitReleaseFailureReplaysWithoutRollback(t *testing.T) {
 	if err = write(override, s.Active.config()); err != nil {
 		t.Fatal(err)
 	}
+	disk.progress = func(phase string) {
+		if phase == "Checking live server" {
+			hold, err := os.ReadFile(socketDir + "/hold")
+			if err != nil || string(hold) != disk.Active.Transaction {
+				t.Fatal("replay allowed unvalidated restarts", err)
+			}
+		}
+	}
 	if err = disk.finishCommit(); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(socketDir + "/hold"); !os.IsNotExist(err) {
+		t.Fatal("completed verification left a hold", err)
 	}
 	raw, err := os.ReadFile(socketDir + "/committed")
 	if err != nil || string(raw) != "live" || disk.CommitPhase != "" || !strings.HasPrefix(disk.Health, "Passed") {

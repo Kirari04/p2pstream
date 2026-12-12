@@ -248,14 +248,17 @@ func (s *state) switchUpdater(target deployment) error {
 		"up", "-d", "--no-deps", "--pull", "never", "server-updater"); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(time.Duration(s.Policy.TimeoutSeconds) * time.Second)
+	return s.awaitUpdater(target, readinessDeadline(s.Policy.TimeoutSeconds))
+}
+
+func (s *state) awaitUpdater(target deployment, deadline time.Time) error {
 	var last string
 	successes := 0
-	for time.Now().Before(deadline) {
-		id, err := compose("ps", "-q", "server-updater")
+	for ; time.Now().Before(deadline); time.Sleep(min(time.Second, time.Until(deadline))) {
+		id, err := composeTimeout(time.Until(deadline), "ps", "-q", "server-updater")
 		if err == nil && id != "" {
-			image, err := docker("inspect", "-f", "{{.Config.Image}}", id)
-			if err == nil && image == target.Image && s.probeUpdater(target.Version) {
+			image, err := dockerTimeout(time.Until(deadline), "inspect", "-f", "{{.Config.Image}}", id)
+			if err == nil && image == target.Image && s.probeUpdater(target.Version, deadline) && time.Now().Before(deadline) {
 				if last != id {
 					successes = 0
 				}
@@ -264,18 +267,20 @@ func (s *state) switchUpdater(target deployment) error {
 				if successes == 3 {
 					return nil
 				}
-				time.Sleep(time.Second)
 				continue
 			}
 		}
 		successes = 0
-		time.Sleep(time.Second)
 	}
 	return errors.New("updater failed readiness checks")
 }
 
-func (s *state) probeUpdater(version string) bool {
-	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+func (s *state) probeUpdater(version string, deadline time.Time) bool {
+	timeout := min(2*time.Second, time.Until(deadline))
+	if timeout <= 0 {
+		return false
+	}
+	client := http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socketDir+"/control.sock")
 	}}}
 	body, _ := proto.Marshal(&pb.ServerUpdatesRequest{Action: "readiness"})

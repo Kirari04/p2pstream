@@ -32,11 +32,26 @@ type deployment struct {
 	Saved, UpdaterImage, Transaction  string
 }
 
+// A zero deadline is for ordinary operations such as copying a data volume.
+func remaining(deadline time.Time) time.Duration {
+	if deadline.IsZero() {
+		return 15 * time.Minute
+	}
+	return time.Until(deadline)
+}
+
+func readinessDeadline(seconds uint32) time.Time {
+	return time.Now().Add(time.Duration(seconds) * time.Second)
+}
+
 func docker(args ...string) (string, error) {
 	return dockerTimeout(15*time.Minute, args...)
 }
 
 func dockerTimeout(timeout time.Duration, args ...string) (string, error) {
+	if timeout <= 0 {
+		return "", context.DeadlineExceeded
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", args...)
@@ -113,32 +128,37 @@ func probe(timeout time.Duration, host string) (string, error) {
 func (d deployment) verifyRunning() error { return d.verifyServer(false) }
 
 func serverID(offline bool) (string, error) {
+	return serverIDBefore(offline, time.Time{})
+}
+
+func serverIDBefore(offline bool, deadline time.Time) (string, error) {
+	flag := "-q"
 	if offline {
-		return compose("ps", "-aq", "p2pstream")
+		flag = "-aq"
 	}
-	return compose("ps", "-q", "p2pstream")
+	return composeTimeout(remaining(deadline), "ps", flag, "p2pstream")
 }
 
 func (d deployment) verifyServer(offline bool) error {
-	_, err := d.verifiedServerID(offline)
+	_, err := d.verifiedServerID(offline, time.Time{})
 	return err
 }
 
-func (d deployment) verifiedServerID(offline bool) (string, error) {
+func (d deployment) verifiedServerID(offline bool, deadline time.Time) (string, error) {
 	raw, err := os.ReadFile(override)
 	// A fresh installation keeps the original channel tag until its first update.
 	if !(os.IsNotExist(err) && isOriginal(d.Volume)) && (err != nil || string(raw) != string(d.config())) {
 		return "", errors.New("Compose override changed; check deployment on host")
 	}
-	id, err := serverID(offline)
+	id, err := serverIDBefore(offline, deadline)
 	if err != nil || id == "" || strings.Contains(id, "\n") {
 		return "", errors.New("expected one Compose server container")
 	}
-	expected, err := docker("image", "inspect", "-f", `{{.Id}}`, d.Image)
+	expected, err := dockerTimeout(remaining(deadline), "image", "inspect", "-f", `{{.Id}}`, d.Image)
 	if err != nil {
 		return "", err
 	}
-	actual, err := docker("inspect", "-f", `{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}{{range .Config.Env}}{{if eq (index (split . "=") 0) "P2PSTREAM_UPDATE_TRANSACTION"}} {{.}}{{end}}{{end}}`, id)
+	actual, err := dockerTimeout(remaining(deadline), "inspect", "-f", `{{.Image}} {{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}{{range .Config.Env}}{{if eq (index (split . "=") 0) "P2PSTREAM_UPDATE_TRANSACTION"}} {{.}}{{end}}{{end}}`, id)
 	want := expected + " " + d.Volume
 	if d.Transaction != "" {
 		want += " P2PSTREAM_UPDATE_TRANSACTION=" + d.Transaction
@@ -156,7 +176,11 @@ func (d deployment) healthy(timeout uint32, held bool) error {
 }
 
 func (d deployment) healthCheck(timeout uint32, held bool, host string) error {
-	if err := d.verifyRunning(); err != nil {
+	return d.healthCheckBefore(readinessDeadline(timeout), held, host)
+}
+
+func (d deployment) healthCheckBefore(end time.Time, held bool, host string) error {
+	if _, err := d.verifiedServerID(false, end); err != nil {
 		return err
 	}
 	want := "ready"
@@ -164,10 +188,10 @@ func (d deployment) healthCheck(timeout uint32, held bool, host string) error {
 		want = "held"
 	}
 	successes := 0
-	for end := time.Now().Add(time.Duration(timeout) * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+	for ; time.Now().Before(end); time.Sleep(min(time.Second, time.Until(end))) {
 		if result, err := probe(time.Until(end), host); err == nil && (result == want || !held && result == "busy") {
 			successes++
-			if successes == 3 {
+			if successes == 3 && time.Now().Before(end) {
 				return nil
 			}
 		} else {
@@ -353,7 +377,7 @@ func publish(path string, data []byte, replace bool) error {
 	defer os.Remove(f.Name())
 	// Deployment metadata and the transaction ID are public to the server.
 	// The host Compose client must be able to read it as the deployment owner.
-	if path == override || path == recoveryConfig || path == socketDir+"/committed" {
+	if path == override || path == recoveryConfig || path == socketDir+"/committed" || path == socketDir+"/hold" {
 		if err = f.Chmod(0644); err != nil {
 			f.Close()
 			return err

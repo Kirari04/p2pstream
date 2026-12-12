@@ -169,3 +169,45 @@ func TestTargetChecksWaitForUpdateCommit(t *testing.T) {
 		t.Fatal("target checks did not resume")
 	}
 }
+
+func TestUpdateGateRevalidatesRestartDuringCommit(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"hold", "committed"} {
+		if err := os.WriteFile(dir+"/"+name, []byte("candidate"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(active bool) *App {
+		t.Helper()
+		a := &App{DB: newServerTestDB(t), proxyServiceActive: active}
+		if err := a.initUpdateGate(t.Context(), dir, "candidate"); err != nil {
+			t.Fatal(err)
+		}
+		if !a.updateHeld.Load() {
+			t.Fatal("inherited a previous process's readiness")
+		}
+		return a
+	}
+	wait := func(a *App) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+			if !a.updateHeld.Load() {
+				return
+			}
+		}
+		t.Fatal("locally ready process never opened the gate")
+	}
+	wait(start(true))
+	restarted := start(false)
+	if err := os.Remove(dir + "/hold"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(800 * time.Millisecond)
+	if !restarted.updateHeld.Load() {
+		t.Fatal("unready replacement admitted writes")
+	}
+	restarted.proxyMu.Lock()
+	restarted.proxyServiceActive = true
+	restarted.proxyMu.Unlock()
+	wait(restarted)
+}

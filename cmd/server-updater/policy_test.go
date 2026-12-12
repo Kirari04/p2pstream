@@ -148,7 +148,10 @@ func TestControlResponseIsBinary(t *testing.T) {
 			t.Fatal(err)
 		}
 		w := httptest.NewRecorder()
-		c.ServeHTTP(w, httptest.NewRequest("POST", "/control", bytes.NewReader(req)))
+		r := httptest.NewRequest("POST", "/control", bytes.NewReader(req))
+		r.Header.Set("Range", "bytes=0-2")
+		r.Header.Set("If-None-Match", "*")
+		c.ServeHTTP(w, r)
 		if w.Header().Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s missing nosniff", action)
 		}
@@ -162,7 +165,7 @@ func TestControlResponseIsBinary(t *testing.T) {
 		if w.Code != 200 || proto.Unmarshal(w.Body.Bytes(), &result) != nil || action == "status" && result.Status != "<status>" {
 			t.Fatal(action, w.Code)
 		}
-		if w.Header().Get("Content-Type") != "application/octet-stream" {
+		if w.Header().Get("Content-Type") != "application/octet-stream" || w.Header().Get("Content-Disposition") != `attachment; filename="status.pb"` {
 			t.Errorf("%s got %v", action, w.Header())
 		}
 	}

@@ -22,8 +22,8 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 		return "", fmt.Errorf("load management CA and signing key: %w", err)
 	}
 	root, err := x509.ParseCertificate(ca.Certificate[0])
-	if err != nil || !root.IsCA || time.Now().Before(root.NotBefore) || time.Now().After(root.NotAfter) {
-		return "", errors.New("invalid or expired management CA")
+	if err != nil || !root.IsCA {
+		return "", errors.New("invalid management CA")
 	}
 	certFile := filepath.Join(dir, managementCertFileName)
 	keyFile := filepath.Join(dir, managementKeyFileName)
@@ -37,9 +37,18 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 	}
 	hash := sha256.New()
 	hash.Write(root.Raw)
+	// Keep the original root in the recovery fingerprint even after rotation.
+	// Only the active chain needs to be within its validity period.
+	originalIdentity := func() (string, error) {
+		now := time.Now()
+		if now.Before(root.NotBefore) || now.After(root.NotAfter) {
+			return "", errors.New("invalid or expired management CA")
+		}
+		return fmt.Sprintf("%x", hash.Sum(nil)), nil
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "rotation", managementTLSRotationStateFile))
 	if os.IsNotExist(err) {
-		return fmt.Sprintf("%x", hash.Sum(nil)), nil
+		return originalIdentity()
 	}
 	if err != nil {
 		return "", err
@@ -58,7 +67,8 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 		return "", err
 	}
 	original := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})
-	if state.ActiveCertFile != certFile || state.ActiveKeyFile != keyFile || bundle != string(original) {
+	rotated := state.ActiveCertFile != certFile || state.ActiveKeyFile != keyFile || bundle != string(original)
+	if rotated {
 		if _, err := tls.LoadX509KeyPair(state.ActiveCertFile, state.ActiveKeyFile); err != nil {
 			return "", err
 		}
@@ -73,6 +83,9 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 				return "", err
 			}
 		}
+	}
+	if !rotated {
+		return originalIdentity()
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }

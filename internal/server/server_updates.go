@@ -64,9 +64,18 @@ func (a *App) InitUpdateGate(ctx context.Context) error {
 }
 
 func (a *App) initUpdateGate(ctx context.Context, dir, transaction string) error {
+	// During commit a matching hold requires this process to pass the same
+	// local checks as the updater. Never inherit another process's readiness,
+	// even if the updater finishes verification while this one is starting.
+	validating := false
+	successes := 0
 	authorized := func() (bool, error) {
-		if _, err := os.Stat(dir + "/hold"); err == nil {
-			return false, nil
+		hold, err := os.ReadFile(dir + "/hold")
+		if err == nil {
+			if transaction == "" || string(hold) != transaction {
+				return false, nil
+			}
+			validating = true
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return false, err
 		}
@@ -75,7 +84,20 @@ func (a *App) initUpdateGate(ctx context.Context, dir, transaction string) error
 			// Only the original deployment may run without a commit.
 			return transaction == "", nil
 		}
-		return transaction != "" && string(data) == transaction, err
+		if err != nil || transaction == "" || string(data) != transaction {
+			return false, err
+		}
+		if !validating {
+			return true, nil
+		}
+		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if !a.localUpdateReady(probe) {
+			successes = 0
+			return false, nil
+		}
+		successes++
+		return successes >= 3, nil
 	}
 	if ok, err := authorized(); ok || err != nil {
 		return err
@@ -100,6 +122,22 @@ func (a *App) initUpdateGate(ctx context.Context, dir, transaction string) error
 	return nil
 }
 
+func (a *App) localUpdateReady(ctx context.Context) bool {
+	a.proxyMu.Lock()
+	active := a.proxyServiceActive
+	status := a.proxyStatusLocked()
+	a.proxyMu.Unlock()
+	if !active || status.LastError != "" || a.DB.PingContext(ctx) != nil {
+		return false
+	}
+	for _, l := range status.Listeners {
+		if !l.Disabled && l.State != pb.ProxyState_PROXY_STATE_RUNNING {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *App) UpdateGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/_server_update_ready" {
@@ -109,19 +147,9 @@ func (a *App) UpdateGate(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("X-Server-Version", buildinfo.Version)
-			a.proxyMu.Lock()
-			active := a.proxyServiceActive
-			status := a.proxyStatusLocked()
-			a.proxyMu.Unlock()
-			if !active || status.LastError != "" || a.DB.PingContext(r.Context()) != nil {
+			if !a.localUpdateReady(r.Context()) {
 				w.WriteHeader(503)
 				return
-			}
-			for _, l := range status.Listeners {
-				if !l.Disabled && l.State != pb.ProxyState_PROXY_STATE_RUNNING {
-					w.WriteHeader(503)
-					return
-				}
 			}
 			if a.updateHeld.Load() {
 				w.Header().Set("X-Update-Held", "true")

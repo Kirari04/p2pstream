@@ -171,14 +171,31 @@ func (s *state) releaseGate() error {
 	// the gate and journal even if startup is replaying a previous crash.
 	if s.Pending != nil || s.CommitPhase != "" {
 		os.Remove(reserve)
+		os.Remove(socketDir + "/reserve")
 	}
 	if tx := s.Active.Transaction; tx != "" {
+		// Keep a transaction-specific hold through live verification. Each
+		// new process must prove local readiness before admitting writes.
+		if s.CommitPhase != "" {
+			if raw, err := os.ReadFile(socketDir + "/hold"); err != nil || string(raw) != tx {
+				if err := write(socketDir+"/hold", []byte(tx)); err != nil {
+					return err
+				}
+			}
+		}
 		if raw, err := os.ReadFile(socketDir + "/committed"); err != nil || string(raw) != tx {
 			if err := write(socketDir+"/committed", []byte(tx)); err != nil {
 				return err
 			}
 		}
 	}
+	if s.CommitPhase != "" {
+		return syncDir(socketDir)
+	}
+	return removeHold()
+}
+
+func removeHold() error {
 	if err := os.Remove(socketDir + "/hold"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -191,7 +208,10 @@ func (s *state) recover(reason string, start time.Time) error {
 	if s.Pending == nil {
 		// During a handoff the helper owns the override and journal. During
 		// commit the journal is authoritative even if the gate is stale.
-		if s.Handoff == nil && s.CommitPhase == "" {
+		if s.CommitPhase != "" {
+			return nil // finishCommit owns gate publication and verification.
+		}
+		if s.Handoff == nil {
 			if err := s.checkDeployment(); err != nil {
 				s.Policy.Enabled = false
 				s.RetryAt = ""
@@ -325,6 +345,11 @@ func (s *state) apply(source, next deployment, automatic bool, start time.Time) 
 			return s.sourceFailure(err)
 		}
 	}
+	// The control volume can be on a different filesystem from the journal.
+	// Reserve space for publishing the commit there before stopping anything.
+	if err := write(socketDir+"/reserve", make([]byte, 1<<20)); err != nil {
+		return fmt.Errorf("reserve space on updater control volume: %w", err)
+	}
 	// The server refuses new campaigns and rotations after this point.
 	// Leave enough of its 90-second lease for a bounded Docker stop.
 	reservation := socketDir + "/reservation"
@@ -442,20 +467,27 @@ func (s *state) finishCommit() error {
 	if s.CommitPhase == "" {
 		return nil
 	}
-	if s.CommitPhase == releasing {
+	if s.CommitPhase != releasing && s.CommitPhase != verifying {
+		return errors.New("unknown commit phase")
+	}
+	if s.Active.Transaction != "" {
 		if err := s.releaseGate(); err != nil {
 			return err
 		}
+	}
+	if s.CommitPhase == releasing {
 		s.CommitPhase = verifying
 		if err := s.save(); err != nil {
 			return err
 		}
 	}
-	if s.CommitPhase != verifying {
-		return errors.New("unknown commit phase")
-	}
 	s.phase("Checking live server")
 	s.verifyLive()
+	if s.Active.Transaction != "" {
+		if err := removeHold(); err != nil {
+			return err
+		}
+	}
 	s.CommitPhase = ""
 	if err := s.save(); err != nil {
 		s.CommitPhase = verifying
@@ -464,12 +496,16 @@ func (s *state) finishCommit() error {
 	return s.drainCleanup()
 }
 
-func (s *state) verifyLive() {
+func (s *state) liveHealth() error {
 	err := s.Active.healthy(s.Policy.TimeoutSeconds, false)
 	if err == nil && s.Policy.HealthHost != "" {
 		err = s.Active.healthCheck(s.Policy.TimeoutSeconds, false, s.Policy.HealthHost)
 	}
-	if err != nil {
+	return err
+}
+
+func (s *state) verifyLive() {
+	if err := s.liveHealth(); err != nil {
 		if s.Handoff != nil {
 			s.Handoff = nil
 			s.UpdaterWarning = "Kept the working updater after the live check failed. Retry replacement once the server is healthy."
@@ -501,7 +537,7 @@ func (s *state) activate(source, next deployment) error {
 	}
 	os.Remove(socketDir + "/reservation")
 	s.stoppedAt = stamp()
-	if err := write(socketDir+"/hold", nil); err != nil {
+	if err := write(socketDir+"/hold", []byte(next.Transaction)); err != nil {
 		return err
 	}
 	identity, err := s.databaseIdentity(s.Active.Volume)
@@ -525,11 +561,12 @@ func (s *state) activate(source, next deployment) error {
 		return err
 	}
 	s.candidateStarted = true
-	process, err := next.runningProcess()
+	deadline := readinessDeadline(s.Policy.TimeoutSeconds)
+	process, err := next.runningProcess(deadline)
 	if err != nil {
 		return err
 	}
-	if err := next.healthy(s.Policy.TimeoutSeconds, true); err != nil {
+	if err := next.healthCheckBefore(deadline, true, ""); err != nil {
 		return err
 	}
 	expected := source.DatabaseIdentity
@@ -544,7 +581,7 @@ func (s *state) activate(source, next deployment) error {
 		return errIdentityChanged
 	}
 	s.phase("Confirming candidate readiness")
-	return next.confirmCandidate(process)
+	return next.confirmCandidate(process, readinessDeadline(s.Policy.TimeoutSeconds))
 }
 
 func (s *state) run(action, target string) error {
@@ -553,8 +590,8 @@ func (s *state) run(action, target string) error {
 		if err := s.Active.checkSchema(); err != nil {
 			return err
 		}
-		if err := s.Active.verifyRunning(); err != nil {
-			return err
+		if err := s.liveHealth(); err != nil {
+			return fmt.Errorf("check the running server and public route before retrying updater replacement: %w", err)
 		}
 		if err := s.Active.checkImage(); err != nil {
 			return err
@@ -567,6 +604,8 @@ func (s *state) run(action, target string) error {
 			cleanupTransaction()
 			return err
 		}
+		s.Health = "Passed · " + stamp()
+		s.LastError = ""
 		s.prepareHandoff()
 		if s.Handoff == nil {
 			cleanupTransaction()

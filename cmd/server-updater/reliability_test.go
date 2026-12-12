@@ -101,7 +101,8 @@ func TestLargeJournalStatusAndReadiness(t *testing.T) {
 	}
 	defer l.Close()
 	go http.Serve(l, &c)
-	if !s.probeUpdater(c.self.Version) || s.probeUpdater("v3.0.0") {
+	deadline := readinessDeadline(5)
+	if !s.probeUpdater(c.self.Version, deadline) || s.probeUpdater("v3.0.0", deadline) {
 		t.Fatal("replacement probe failed")
 	}
 	idle := controller{view: (&state{Policy: defaults()}).snapshot()}
@@ -332,7 +333,7 @@ func TestFinalReadinessRequiresSameProcessAndHold(t *testing.T) {
 		t.Setenv("ID", tc.id)
 		t.Setenv("START", tc.start)
 		t.Setenv("HEALTH", tc.health)
-		err := d.confirmCandidate(candidateProcess{"server", "first"})
+		err := d.confirmCandidate(candidateProcess{"server", "first"}, readinessDeadline(5))
 		if (err == nil) != tc.ok {
 			t.Fatal(tc, err)
 		}
@@ -378,5 +379,132 @@ func TestEmergencyRestoreChecksProjectHelper(t *testing.T) {
 	s.Handoff = &handoff{}
 	if err := s.checkEmergencyRestore(); err == nil {
 		t.Fatal("restore allowed while replacement pending")
+	}
+}
+
+func TestReadinessBudgetsIncludeDockerInspection(t *testing.T) {
+	fakeDocker(t, `if [ "$1" = "$SLOW" ]; then exec sleep 3; fi
+	case "$1" in
+	compose) echo server;;
+	image) echo expected;;
+	inspect) echo expected;;
+	esac`)
+	d := deployment{Image: "expected", Volume: original}
+	s := &state{Active: d}
+	for _, slow := range []string{"compose", "inspect"} {
+		t.Setenv("SLOW", slow)
+		for _, updater := range []bool{false, true} {
+			start := time.Now()
+			end := start.Add(150 * time.Millisecond)
+			var err error
+			if updater {
+				err = s.awaitUpdater(d, end)
+			} else {
+				err = d.healthCheckBefore(end, true, "")
+			}
+			if elapsed := time.Since(start); err == nil || elapsed < 100*time.Millisecond || elapsed > 1500*time.Millisecond {
+				t.Fatalf("slow %s, updater %t, elapsed %s, error %v", slow, updater, elapsed, err)
+			}
+		}
+	}
+}
+
+func TestRestoreOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		active, lastError string
+		code              int
+		text              string
+	}{
+		{"new", "", 200, "Restored"},
+		{"new", "public route unavailable", 200, "Restore committed with a health warning. public route unavailable"},
+		{"old", "restore failed", 409, "Rolled back"},
+	} {
+		result := &pb.ServerUpdatesResponse{ActiveVolume: tc.active, LastError: tc.lastError, Status: "Restored"}
+		if tc.active == "old" {
+			result.Status = "Rolled back"
+		}
+		w := httptest.NewRecorder()
+		writeRestoreResult(w, "old", result)
+		if w.Code != tc.code || strings.TrimSpace(w.Body.String()) != tc.text {
+			t.Fatal(tc, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestControlSocketDeadlines(t *testing.T) {
+	t.Chdir(t.TempDir())
+	l, err := net.Listen("unix", "control.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	done := make(chan struct{})
+	defer close(done)
+	server := &http.Server{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-done })}
+	defer server.Close()
+	go server.Serve(l)
+	old := socketDir
+	socketDir = "."
+	t.Cleanup(func() { socketDir = old })
+	start := time.Now()
+	if (&state{}).probeUpdater("v1.0.0", start.Add(150*time.Millisecond)) || time.Since(start) > 1500*time.Millisecond {
+		t.Fatal("replacement probe exceeded remaining deadline or accepted a stalled socket")
+	}
+	err = requestRestoreAt("control.sock", "backup", 150*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "outcome unknown. Inspect status before retrying") {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryUpdaterRequiresPublicHealth(t *testing.T) {
+	fakeDocker(t, `case "$*" in
+	"image inspect "*updater.schema*) echo 2;;
+	"image inspect "*) echo expected;;
+	"compose "*" ps "*) echo server;;
+	"inspect "*) echo "expected p2pstream-data";;
+	"compose "*" exec "*public.example.org) touch public-probed; exit 1;;
+	"compose "*" exec "*) echo ready;;
+	*) exit 1;;
+	esac`)
+	repair := &handoff{}
+	s := state{Active: deployment{Volume: original, Image: "new"}, running: deployment{Image: "old"}, Policy: defaults(), UpdaterWarning: "keep", Repair: repair}
+	s.Policy.HealthHost = "public.example.org"
+	s.Policy.TimeoutSeconds = 4
+	err := s.run("retry-updater", "")
+	if err == nil || !strings.Contains(err.Error(), "public route") || s.Repair != repair || s.UpdaterWarning != "keep" || s.Handoff != nil || s.Policy.Enabled {
+		t.Fatal(err, s.UpdaterWarning)
+	}
+	if _, err := os.Stat("public-probed"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitGateUsesControlVolumeReserve(t *testing.T) {
+	t.Chdir(t.TempDir())
+	old := socketDir
+	socketDir = t.TempDir()
+	t.Cleanup(func() { socketDir = old })
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{reserve, socketDir + "/reserve"} {
+		if err := write(path, []byte("reserved")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := state{Active: deployment{Transaction: "committing"}, CommitPhase: releasing}
+	if err := s.releaseGate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{reserve, socketDir + "/reserve"} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal(path, err)
+		}
+	}
+	for _, path := range []string{"committed", "hold"} {
+		raw, err := os.ReadFile(socketDir + "/" + path)
+		if err != nil || string(raw) != "committing" {
+			t.Fatal(path, err)
+		}
 	}
 }

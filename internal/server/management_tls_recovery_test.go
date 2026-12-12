@@ -1,10 +1,14 @@
 package server
 
 import (
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"p2pstream/internal/db"
 )
@@ -103,6 +107,40 @@ func TestManagementTLSIdentityFollowsRotation(t *testing.T) {
 	}
 	if active, err := ManagementTLSIdentity(cfg.ConfigDir); err != nil || active == original {
 		t.Fatal("rotation not detected", err)
+	}
+	if err := runtime.beginRetirement(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.finalizeRetirement(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	// Reissue the original root with the same signing key and past dates.
+	dir := filepath.Join(cfg.CertsDir, managementCertDirName)
+	caPath := filepath.Join(dir, managementCACertFileName)
+	_, _, ca, key, err := loadOrCreateManagementCA(caPath, filepath.Join(dir, managementCAKeyFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca.NotBefore = time.Now().Add(-48 * time.Hour)
+	ca.NotAfter = time.Now().Add(-24 * time.Hour)
+	expired, err := x509.CreateCertificate(rand.Reader, ca, ca, ca.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: expired}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err != nil {
+		t.Fatal("retired CA expiry blocked valid active trust", err)
+	}
+	if err := os.Rename(runtime.stateFile, runtime.stateFile+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted expired active CA")
+	}
+	if err := os.Rename(runtime.stateFile+".bak", runtime.stateFile); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Remove(runtime.state.ActiveKeyFile); err != nil {
 		t.Fatal(err)

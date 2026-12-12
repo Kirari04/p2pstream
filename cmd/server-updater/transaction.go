@@ -21,7 +21,7 @@ const (
 )
 
 func cleanupTransaction() {
-	for _, p := range []string{reserve, recoveryConfig, frozenBase, frozenEnv} {
+	for _, p := range []string{reserve, socketDir + "/reserve", recoveryConfig, frozenBase, frozenEnv} {
 		os.Remove(p)
 	}
 }
@@ -140,27 +140,27 @@ type candidateProcess struct {
 	id, started string
 }
 
-func (d deployment) runningProcess() (candidateProcess, error) {
-	id, err := d.verifiedServerID(false)
+func (d deployment) runningProcess(deadline time.Time) (candidateProcess, error) {
+	id, err := d.verifiedServerID(false, deadline)
 	if err != nil {
 		return candidateProcess{}, err
 	}
-	started, err := docker("inspect", "-f", `{{if eq .State.Status "running"}}{{.State.StartedAt}}{{end}}`, id)
+	started, err := dockerTimeout(remaining(deadline), "inspect", "-f", `{{if eq .State.Status "running"}}{{.State.StartedAt}}{{end}}`, id)
 	if err != nil || started == "" {
 		return candidateProcess{}, errors.New("candidate is no longer running")
 	}
 	return candidateProcess{id, started}, nil
 }
 
-func (d deployment) confirmCandidate(expected candidateProcess) error {
-	current, err := d.runningProcess()
+func (d deployment) confirmCandidate(expected candidateProcess, deadline time.Time) error {
+	current, err := d.runningProcess(deadline)
 	if err != nil {
 		return err
 	}
 	if current != expected {
 		return errors.New("candidate changed or restarted during verification")
 	}
-	result, err := dockerTimeout(5*time.Second, "exec", current.id, "/app/p2pstream", "server-health")
+	result, err := dockerTimeout(min(5*time.Second, remaining(deadline)), "exec", current.id, "/app/p2pstream", "server-health")
 	if err != nil || result != "held" {
 		return readinessFailure
 	}
