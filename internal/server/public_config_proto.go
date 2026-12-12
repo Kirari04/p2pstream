@@ -264,6 +264,7 @@ func publicRouteTargetToProto(target db.PublicRouteTarget, upstreamHeaders []db.
 		Transport:                           protoPublicRouteTargetTransportFromString(target.Transport),
 		AgentSelector:                       publicAgentSelectorFromJSON(target.AgentSelectorJson),
 		AgentLoadBalancing:                  protoLoadBalancingFromString(target.AgentLoadBalancing),
+		DestinationPolicy:                   destinationPolicyToProto(target.DestinationPolicyJson),
 		TlsSkipVerify:                       target.TlsSkipVerify != 0,
 		UpstreamResponseHeaderTimeoutMillis: target.UpstreamResponseHeaderTimeoutMillis,
 		UpstreamRequestHeaders:              publicRouteTargetUpstreamHeadersToProto(upstreamHeaders),

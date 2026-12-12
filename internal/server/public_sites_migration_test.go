@@ -200,6 +200,12 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 		t.Fatal(err)
 	}
 	targetID, _ := targetResult.LastInsertId()
+	const policy = `{"mode":"MODE_ALLOWLIST","allowedNetworks":["10.20.0.0/16"]}`
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO public_route_targets (route_id, name, position, priority_group, url, destination_policy_json)
+		VALUES (?, 'direct', 1, 1, 'https://service.example.com', ?)`, fallbackID, policy); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := database.ExecContext(ctx, `INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive) VALUES (?, 0, 'Authorization', 'Bearer secret', 1)`, targetID); err != nil {
 		t.Fatal(err)
 	}
@@ -270,8 +276,17 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 	}
 	var copiedTargetID int64
 	var password string
-	if err := database.QueryRowContext(ctx, `SELECT id, upstream_basic_auth_password FROM public_route_targets WHERE route_id = ?`, copiedRouteID).Scan(&copiedTargetID, &password); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT id, upstream_basic_auth_password FROM public_route_targets WHERE route_id = ? AND position = 0`, copiedRouteID).Scan(&copiedTargetID, &password); err != nil {
 		t.Fatal(err)
+	}
+	var copiedDirectID int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT id FROM public_route_targets WHERE route_id = ? AND position = 1 AND destination_policy_json = ?`,
+		copiedRouteID, policy).Scan(&copiedDirectID); err != nil {
+		t.Fatalf("copied direct target lost its destination policy: %v", err)
+	}
+	if len(after.RouteTargets[copiedDirectID].DestinationPolicy.networks) != 1 {
+		t.Fatal("copied allowlist was not loaded into the active snapshot")
 	}
 	if password != "secret-value" {
 		t.Fatalf("copied password = %q", password)
@@ -293,7 +308,7 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_route_mappings`); got != 3 {
 		t.Fatalf("durable route mappings = %d", got)
 	}
-	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_target_mappings`); got != 2 {
+	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_target_mappings`); got != 4 {
 		t.Fatalf("durable target mappings = %d", got)
 	}
 	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migrated_listeners WHERE listener_id = ?`, listenerID); got != 1 {

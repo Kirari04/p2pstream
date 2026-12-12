@@ -137,6 +137,10 @@ export function trustedProxyCidrsFromText(value: string): string[] {
   return [...new Set(cidrs)];
 }
 
+export function isValidIpOrCidr(value: string): boolean {
+  return isValidIpv4(value) || isValidIpv6(value) || isValidCidr(value);
+}
+
 export function isValidCidr(value: string): boolean {
   const separator = value.lastIndexOf("/");
   if (separator < 1 || value.indexOf("/") !== separator) return false;

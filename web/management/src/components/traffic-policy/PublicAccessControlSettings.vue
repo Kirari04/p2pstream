@@ -10,6 +10,8 @@ import {
   Users as UsersIcon,
 } from "@lucide/vue";
 import { NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NInput, NInputNumber, NSelect, NTag } from "naive-ui";
+import DestinationPolicyEditor from "@/components/editors/DestinationPolicyEditor.vue";
+import { destinationPolicyError, destinationPolicyForm, destinationPolicyPayload } from "@/lib/destinationPolicy";
 import DisabledHint from "@/components/DisabledHint.vue";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
 import MetricCard from "@/components/ui/MetricCard.vue";
@@ -78,6 +80,7 @@ const providerForm = reactive({
   enabled: true,
   providerType: PublicAccessProviderType.LOCAL,
   forwardAuthUrl: "",
+  destinationPolicy: destinationPolicyForm(),
   timeoutMillis: 5000,
   tlsSkipVerify: false,
   subjectHeader: "X-Auth-Request-Preferred-Username",
@@ -178,6 +181,8 @@ const providerSaveDisabledReason = computed(() => {
   if (!providerForm.name.trim()) return "Enter a provider name.";
   if (providerForm.providerType === PublicAccessProviderType.FORWARD_AUTH) {
     if (!validForwardAuthURL(providerForm.forwardAuthUrl)) return "Enter an HTTP(S) forward-auth URL without credentials or a fragment.";
+    const policyError = destinationPolicyError(providerForm.destinationPolicy);
+    if (policyError) return policyError;
     if (providerForm.timeoutMillis < 100 || providerForm.timeoutMillis > 30000) return "Timeout must be between 100 and 30,000 milliseconds.";
     const identityHeaders = [providerForm.subjectHeader, providerForm.userHeader, providerForm.emailHeader, providerForm.groupsHeader];
     if (identityHeaders.some((header) => !validHeaderName(header))) return "Every identity header must be a valid HTTP header name.";
@@ -307,6 +312,7 @@ function resetProviderForm() {
     enabled: true,
     providerType: PublicAccessProviderType.LOCAL,
     forwardAuthUrl: "",
+    destinationPolicy: destinationPolicyForm(),
     timeoutMillis: 5000,
     tlsSkipVerify: false,
     subjectHeader: "X-Auth-Request-Preferred-Username",
@@ -342,6 +348,7 @@ function openEditProvider(provider: PublicAccessProvider) {
     enabled: provider.enabled,
     providerType: provider.providerType || PublicAccessProviderType.FORWARD_AUTH,
     forwardAuthUrl: provider.forwardAuthUrl,
+    destinationPolicy: destinationPolicyForm(provider.destinationPolicy),
     timeoutMillis: Number(provider.timeoutMillis || 5000n),
     tlsSkipVerify: provider.tlsSkipVerify,
     subjectHeader: provider.subjectHeader,
@@ -443,6 +450,8 @@ async function saveProvider() {
     providerType: providerForm.providerType,
     enabled: providerForm.enabled,
     forwardAuthUrl: providerForm.forwardAuthUrl.trim(),
+    destinationPolicy: providerForm.providerType === PublicAccessProviderType.FORWARD_AUTH
+      ? destinationPolicyPayload(providerForm.destinationPolicy) : undefined,
     timeoutMillis: BigInt(providerForm.timeoutMillis),
     tlsSkipVerify: providerForm.tlsSkipVerify,
     subjectHeader: providerForm.subjectHeader.trim(),
@@ -764,6 +773,8 @@ function groupSummary(policy: PublicAccessPolicy): string {
           Forward-auth URL
           <NInput v-model:value="providerForm.forwardAuthUrl" size="small" class="mono-text" placeholder="https://auth.example.com/oauth2/auth" />
         </label>
+
+        <DestinationPolicyEditor v-model="providerForm.destinationPolicy" destination="Forward-auth" />
 
         <NAlert v-if="providerUsesInsecureHTTP" type="warning" :show-icon="false">
           HTTP exposes browser credentials and identity headers on the network. Use it only across a trusted local transport.

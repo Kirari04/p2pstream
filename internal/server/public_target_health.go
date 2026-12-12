@@ -251,6 +251,7 @@ func publicRouteTargetHealthConfigFromRouteTarget(target publicRouteTargetConfig
 		TargetType:                    publicRouteTargetTypeProxy,
 		Transport:                     transport,
 		LoadBalancing:                 target.AgentLoadBalancing,
+		DestinationPolicy:             target.DestinationPolicy,
 		TLSSkipVerify:                 target.TLSSkipVerify,
 		UpstreamRequestHeaders:        target.UpstreamRequestHeaders,
 		UpstreamBasicAuth:             target.UpstreamBasicAuth,
@@ -275,6 +276,7 @@ func publicRouteTargetConfigFromHealthTarget(target publicRouteTargetHealthConfi
 		URL:                           target.TargetOrigin,
 		Transport:                     transport,
 		AgentLoadBalancing:            target.LoadBalancing,
+		DestinationPolicy:             target.DestinationPolicy,
 		TLSSkipVerify:                 target.TLSSkipVerify,
 		UpstreamRequestHeaders:        target.UpstreamRequestHeaders,
 		UpstreamBasicAuth:             target.UpstreamBasicAuth,
@@ -488,10 +490,9 @@ func runPublicRouteTargetHealthCheckWithTransport(parent context.Context, target
 	}
 	applyUpstreamRequestConfig(req, target)
 	if transport == nil {
-		transport = directProxyTransport(target.TLSSkipVerify, timeout)
-		if directTransport, ok := transport.(*http.Transport); ok {
-			defer directTransport.CloseIdleConnections()
-		}
+		directTransport := newDirectProxyHTTPTransport(target, timeout)
+		defer directTransport.CloseIdleConnections()
+		transport = directTransport
 	}
 	client := &http.Client{
 		Transport:     transport,
@@ -762,6 +763,9 @@ func newPassiveHealthTraceAttempt(target publicRouteTargetHealthConfig, agentID 
 	attempt.AgentPublicID = agentPublicID
 	attempt.AgentName = agentName
 	attempt.ErrorKind = "passive_failure"
+	if errors.Is(err, errDestinationPolicyDenied) {
+		attempt.ErrorKind = destinationPolicyErrorKind
+	}
 	attempt.Err = err
 	attempt.DebugAttributes["passive_cooldown_ms"] = strconv.FormatInt(int64(publicRouteTargetPassiveUnhealthyCooldown/time.Millisecond), 10)
 	if agentID > 0 {
@@ -782,6 +786,9 @@ func classifyHealthCheckFailure(parent context.Context, ctx context.Context, fal
 	}
 	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 		return "health_check_timeout", false, ""
+	}
+	if errors.Is(err, errDestinationPolicyDenied) {
+		return destinationPolicyErrorKind, false, ""
 	}
 	return fallbackKind, false, ""
 }

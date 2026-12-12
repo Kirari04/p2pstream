@@ -355,8 +355,12 @@ func rejectPublicAccessProviderFailure(ctx *publicProxyContext, policy publicAcc
 		Int64("access_provider_id", provider.ID).
 		Msg("access provider request failed")
 	http.Error(ctx.ResponseWriter, "Access provider unavailable", http.StatusServiceUnavailable)
-	emitPublicAccessTrace(ctx, p2pstreamv1.TrafficTraceStage_TRAFFIC_TRACE_STAGE_ACCESS_DENIED, policy, provider, http.StatusServiceUnavailable, "access_provider_error")
-	recordPublicAccessTerminal(ctx, http.StatusServiceUnavailable, "access_provider_error")
+	kind := "access_provider_error"
+	if errors.Is(err, errDestinationPolicyDenied) {
+		kind = destinationPolicyErrorKind
+	}
+	emitPublicAccessTrace(ctx, p2pstreamv1.TrafficTraceStage_TRAFFIC_TRACE_STAGE_ACCESS_DENIED, policy, provider, http.StatusServiceUnavailable, kind)
+	recordPublicAccessTerminal(ctx, http.StatusServiceUnavailable, kind)
 	return publicProxyStageDone
 }
 

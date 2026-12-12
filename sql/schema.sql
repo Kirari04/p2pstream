@@ -364,7 +364,8 @@ CREATE TABLE IF NOT EXISTS public_access_providers (
     local_auth_login_username_max_failures INTEGER NOT NULL DEFAULT 5,
     local_auth_login_client_max_failures INTEGER NOT NULL DEFAULT 25,
     local_auth_login_window_millis INTEGER NOT NULL DEFAULT 900000,
-    local_auth_login_block_millis INTEGER NOT NULL DEFAULT 300000
+    local_auth_login_block_millis INTEGER NOT NULL DEFAULT 300000,
+    destination_policy_json TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_public_access_providers_local_auth_login_template_id ON public_access_providers (local_auth_login_template_id);
@@ -501,6 +502,7 @@ CREATE TABLE IF NOT EXISTS public_route_targets (
     static_response_template_id INTEGER REFERENCES public_response_templates(id) ON DELETE RESTRICT,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    destination_policy_json TEXT NOT NULL DEFAULT '',
     UNIQUE(route_id, position)
 );
 

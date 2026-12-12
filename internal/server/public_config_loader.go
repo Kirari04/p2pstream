@@ -116,6 +116,7 @@ func (a *App) applyPublicProxySnapshot(snap *publicProxySnapshot) {
 type routeTargetTransportSignature struct {
 	Transport                   string
 	TargetOrigin                string
+	DestinationPolicy           string
 	TLSSkipVerify               bool
 	ResponseHeaderTimeoutMillis int64
 }
@@ -143,6 +144,7 @@ func routeTargetTransportSignatureFor(target publicRouteTargetConfig) routeTarge
 	return routeTargetTransportSignature{
 		Transport:                   target.Transport,
 		TargetOrigin:                routeTargetTransportOrigin(target),
+		DestinationPolicy:           target.DestinationPolicy.key,
 		TLSSkipVerify:               target.TLSSkipVerify,
 		ResponseHeaderTimeoutMillis: int64(timeout / time.Millisecond),
 	}
@@ -485,7 +487,12 @@ func snapshotFromPublicRows(rows publicConfigRows) (*publicProxySnapshot, error)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("route target %q has invalid agent selector: %w", target.Name, err))
 		}
+		policy, err := loadDestinationPolicy(target.DestinationPolicyJson, targetType == publicRouteTargetTypeProxy && transport == publicRouteTargetTransportDirect)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("route target %q: %w", target.Name, err))
+		}
 		config := publicRouteTargetConfig{
+			DestinationPolicy:             policy,
 			ID:                            target.ID,
 			RouteID:                       target.RouteID,
 			Name:                          target.Name,

@@ -44,6 +44,7 @@ type publicRouteTargetHealthConfig struct {
 	TargetType                    string
 	Transport                     string
 	LoadBalancing                 string
+	DestinationPolicy             directDestinationPolicy
 	TLSSkipVerify                 bool
 	StaticStatusCode              int
 	StaticResponseHeaders         []publicResponseHeader
@@ -121,6 +122,7 @@ type publicRouteTargetConfig struct {
 	Transport                     string
 	AgentSelector                 publicAgentSelectorConfig
 	AgentLoadBalancing            string
+	DestinationPolicy             directDestinationPolicy
 	TLSSkipVerify                 bool
 	UpstreamResponseHeaderTimeout time.Duration
 	UpstreamRequestHeaders        []publicRequestHeader
@@ -726,6 +728,9 @@ func (a *App) proxyRouteTargetRequest(w http.ResponseWriter, r *http.Request, re
 				}
 				statusCode = http.StatusBadGateway
 				errorKind = "direct_proxy_failed"
+				if errors.Is(err, errDestinationPolicyDenied) {
+					errorKind = destinationPolicyErrorKind
+				}
 				http.Error(w, "Bad Gateway", http.StatusBadGateway)
 				return
 			}
@@ -2199,10 +2204,6 @@ func mergeRedirectQuery(configuredQuery string, incomingQuery string, preserveIn
 		return incomingQuery
 	}
 	return configuredQuery + "&" + incomingQuery
-}
-
-func directProxyTransport(tlsSkipVerify bool, responseHeaderTimeout time.Duration) http.RoundTripper {
-	return newDirectProxyHTTPTransport(tlsSkipVerify, responseHeaderTimeout)
 }
 
 func normalizeUpstreamResponseHeaderTimeout(timeout time.Duration) time.Duration {

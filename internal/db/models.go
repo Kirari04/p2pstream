@@ -389,6 +389,7 @@ type PublicAccessProvider struct {
 	LocalAuthLoginClientMaxFailures   int64         `json:"local_auth_login_client_max_failures"`
 	LocalAuthLoginWindowMillis        int64         `json:"local_auth_login_window_millis"`
 	LocalAuthLoginBlockMillis         int64         `json:"local_auth_login_block_millis"`
+	DestinationPolicyJson             string        `json:"destination_policy_json"`
 }
 
 type PublicAccessSession struct {
@@ -610,6 +611,7 @@ type PublicRouteTarget struct {
 	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
 	CreatedAt                           time.Time     `json:"created_at"`
 	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
 }
 
 type PublicRouteTargetResponseHeader struct {

@@ -130,9 +130,9 @@ type existingSensitiveUpstreamHeaderValue struct {
 }
 
 type existingPublicRouteTargetSecrets struct {
-	TargetIDs          map[int64]struct{}
-	UpstreamHeaders    map[int64]existingSensitiveUpstreamHeaderValue
-	BasicAuthPasswords map[int64]string
+	DestinationPolicies map[int64]string
+	UpstreamHeaders     map[int64]existingSensitiveUpstreamHeaderValue
+	BasicAuthPasswords  map[int64]string
 }
 
 type publicRouteTargetMutationInput struct {
