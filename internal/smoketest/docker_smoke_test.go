@@ -454,7 +454,6 @@ func setupAdmin(ctx context.Context, t *testing.T, client p2pstreamv1connect.Age
 		_, err := client.SetupAdmin(ctx, connect.NewRequest(&p2pstreamv1.SetupAdminRequest{
 			Username:   smokeAdminUsername,
 			Password:   requiredSmokeCredential(t, "SMOKE_ADMIN_PASSWORD"),
-			SetupToken: requiredSmokeCredential(t, "MANAGEMENT_SETUP_TOKEN"),
 		}))
 		if err == nil || connect.CodeOf(err) == connect.CodeFailedPrecondition {
 			return

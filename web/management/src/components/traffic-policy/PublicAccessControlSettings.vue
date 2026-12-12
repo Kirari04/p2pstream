@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, reactive, ref } from "vue";
 import {
-  ArrowRight as ArrowIcon,
-  KeyRound as KeyIcon,
   Pencil as PencilIcon,
   Plus as PlusIcon,
-  Route as RouteIcon,
-  ShieldCheck as ShieldIcon,
   Users as UsersIcon,
 } from "@lucide/vue";
 import { NAlert, NButton, NCheckbox, NDrawer, NDrawerContent, NInput, NInputNumber, NSelect, NTag } from "naive-ui";
@@ -14,8 +10,6 @@ import DestinationPolicyEditor from "@/components/editors/DestinationPolicyEdito
 import { destinationPolicyError, destinationPolicyForm, destinationPolicyPayload } from "@/lib/destinationPolicy";
 import DisabledHint from "@/components/DisabledHint.vue";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
-import MetricCard from "@/components/ui/MetricCard.vue";
-import MetricStrip from "@/components/ui/MetricStrip.vue";
 import SectionCard from "@/components/ui/SectionCard.vue";
 import { isBusyKey, runManagementActionKey } from "@/composables/managementContextKeys";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
@@ -63,7 +57,6 @@ const defaultLocalAccessLoginTemplateId = computed(() => (
 )?.id.toString() ?? "");
 const protectedRoutes = computed(() => (props.config?.routes ?? []).filter((route) => route.accessPolicyId > 0n));
 const enabledPolicies = computed(() => policies.value.filter((policy) => policy.enabled).length);
-const enabledProviders = computed(() => providers.value.filter((provider) => provider.enabled).length);
 const providerOptions = computed(() => providers.value.map((provider) => ({
   label: `${provider.name}${provider.enabled ? "" : " · disabled"}`,
   value: provider.id.toString(),
@@ -613,43 +606,17 @@ function groupSummary(policy: PublicAccessPolicy): string {
 
 <template>
   <div class="access-control stack-lg">
-    <MetricStrip variant="strip" label="Access control summary">
-      <MetricCard
-        label="Identity providers"
-        :value="providers.length.toString()"
-        :detail="providers.length ? `${enabledProviders.toString()} enabled` : 'None configured'"
-      />
-      <MetricCard
-        label="Access policies"
-        :value="`${enabledPolicies.toString()}/${policies.length.toString()}`"
-        :detail="policies.length ? 'Active of configured' : 'None configured'"
-      />
-      <MetricCard
-        label="Protected routes"
-        :value="protectedRoutes.length.toString()"
-        :detail="protectedRoutes.length ? 'Identity required' : 'No routes protected yet'"
-      />
-    </MetricStrip>
-
-    <section class="access-control__intro" aria-labelledby="access-control-heading">
-      <h2 id="access-control-heading" class="visually-hidden">Identity-aware access</h2>
-      <ol class="access-control__flow" aria-label="Access-control request flow">
-        <li><KeyIcon class="icon-sm" aria-hidden="true" /><span><strong>Provider</strong> verifies the visitor</span></li>
-        <li><ArrowIcon class="icon-sm access-control__flow-arrow" aria-hidden="true" /><ShieldIcon class="icon-sm" aria-hidden="true" /><span><strong>Policy</strong> checks required groups</span></li>
-        <li><ArrowIcon class="icon-sm access-control__flow-arrow" aria-hidden="true" /><RouteIcon class="icon-sm" aria-hidden="true" /><span><strong>Route</strong> receives trusted identity headers</span></li>
-      </ol>
-      <p class="copy-xs line-normal muted-text">
-        Access checks fail closed. Client-supplied identity headers are removed, local and external identities are injected only after successful authentication, and protected responses bypass shared cache storage.
-      </p>
-    </section>
+    <div class="access-control__header">
+      <span>{{ protectedRoutes.length }} protected {{ protectedRoutes.length === 1 ? 'route' : 'routes' }}</span>
+      <a href="https://kirari04.github.io/p2pstream/reference/access-control" target="_blank" rel="noopener noreferrer">Access control docs</a>
+    </div>
 
     <SectionCard
       title="Identity providers"
-      description="Use local accounts for a self-contained setup, or connect oauth2-proxy, Authelia, Authentik, or your own forward-auth service."
       flush
     >
       <template #actions>
-        <NButton secondary size="small" :disabled="isBusy" @click="openCreateProvider">
+        <NButton :type="providers.length ? 'default' : 'primary'" :secondary="Boolean(providers.length)" size="small" :disabled="isBusy" @click="openCreateProvider">
           <template #icon><PlusIcon class="icon-sm" /></template>
           Add provider
         </NButton>
@@ -694,13 +661,12 @@ function groupSummary(policy: PublicAccessPolicy): string {
         </article>
       </div>
       <p v-else class="access-control__empty">
-        No identity provider configured. Add local users or a forward-auth endpoint before creating an access policy.
+        No identity providers configured.
       </p>
     </SectionCard>
 
     <SectionCard
       title="Access policies"
-      description="Policies are reusable. Assign one from a route editor to protect that route."
       flush
     >
       <template #badge>
@@ -742,7 +708,7 @@ function groupSummary(policy: PublicAccessPolicy): string {
         </article>
       </div>
       <p v-else class="access-control__empty">
-        No access policies yet. A policy can require authentication only, any listed group, or every listed group.
+        No access policies configured.
       </p>
     </SectionCard>
   </div>
@@ -1102,39 +1068,18 @@ function groupSummary(policy: PublicAccessPolicy): string {
 </template>
 
 <style scoped>
-.access-control__intro {
-  display: grid;
-  gap: 0.5rem;
-  border-radius: 10px;
-  padding: 1rem 1.25rem;
-  background: var(--app-panel-muted);
-}
-
-.access-control__flow {
+.access-control__header {
   display: flex;
-  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
-  gap: 0.375rem 0.75rem;
-  margin: 0;
-  padding: 0;
+  gap: 1rem;
   color: var(--app-text-muted);
   font-size: 0.8125rem;
-  list-style: none;
 }
 
-.access-control__flow li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.access-control__flow strong {
-  color: var(--app-text);
-  font-weight: 600;
-}
-
-.access-control__flow-arrow {
-  opacity: 0.6;
+.access-control__header a {
+  color: var(--app-accent);
+  text-underline-offset: 0.18em;
 }
 
 .access-control__list {
@@ -1187,18 +1132,8 @@ function groupSummary(policy: PublicAccessPolicy): string {
 }
 
 @media (max-width: 639px) {
-  .access-control__intro,
   .access-control__row {
     padding-inline: 1rem;
-  }
-
-  .access-control__flow {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
-  .access-control__flow-arrow {
-    display: none;
   }
 }
 </style>

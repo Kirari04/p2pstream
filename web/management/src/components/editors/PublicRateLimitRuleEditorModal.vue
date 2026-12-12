@@ -333,7 +333,6 @@ defineExpose({ openCreate, openEdit, close });
             <NInput v-model:value="header.name" size="small" placeholder="Name" />
             <NInput v-model:value="header.value" size="small" placeholder="Value" />
             <NButton
-              type="error"
               secondary
               size="small"
               class="row-remove-button"

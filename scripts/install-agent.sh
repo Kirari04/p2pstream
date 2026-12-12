@@ -740,7 +740,8 @@ WantedBy=multi-user.target
 EOF
 }
 
-install_updater_foundation() {
+install_updater_foundation() (
+  trap - EXIT
   local tmp_dir="$1"
   local repository="$2"
   local tag="$3"
@@ -760,6 +761,52 @@ install_updater_foundation() {
   rm -f "$next_runner"
 	install -o root -g root -m 0755 "$P2PSTREAM_AGENT_BINARY_FILE" "$next_runner"
   sync -d "$next_runner"
+
+  if [[ "$reenroll" == "true" ]]; then
+    local backup_dir="${tmp_dir}/updater-repair-backup"
+    local -a repair_files=("$UPDATER_RUNNER_PATH" "$UPDATER_SERVICE_FILE" "$UPDATER_TIMER_FILE" "$UPDATER_ACTIVATE_SERVICE_FILE" "$UPDATER_ACTIVATE_PATH_FILE")
+    local -a repair_units=(p2pstream-updater.timer p2pstream-updater-activate.path)
+    local -a enabled_units=() active_units=()
+    local index unit
+    local signed_check_completed=false
+    install -d -m 0700 "$backup_dir"
+    for index in "${!repair_files[@]}"; do
+      local file="${repair_files[$index]}"
+      [[ ! -L "$file" ]] || fail "refusing to repair symlinked updater file: $file"
+      if [[ -f "$file" ]]; then cp -p -- "$file" "${backup_dir}/$index"; fi
+    done
+    for unit in "${repair_units[@]}"; do
+      if systemctl is-enabled --quiet "$unit"; then enabled_units+=("$unit"); fi
+      if systemctl is-active --quiet "$unit"; then active_units+=("$unit"); fi
+    done
+
+    restore_updater_after_failed_repair() {
+      local status="$1"
+      (( status != 0 )) || return 0
+      local restore_failed=false
+      # Once the new runner has passed its signed check, retain it and the
+      # monotonic enrollment state even if starting its units failed.
+      if [[ "$signed_check_completed" == "false" ]]; then
+        for index in "${!repair_files[@]}"; do
+          if [[ -f "${backup_dir}/$index" ]]; then
+            cp -p -- "${backup_dir}/$index" "${repair_files[$index]}" || restore_failed=true
+          else
+            rm -f -- "${repair_files[$index]}" || restore_failed=true
+          fi
+        done
+      fi
+      systemctl daemon-reload || restore_failed=true
+      if (( ${#enabled_units[@]} )); then systemctl enable "${enabled_units[@]}" || restore_failed=true; fi
+      if (( ${#active_units[@]} )); then systemctl start "${active_units[@]}" || restore_failed=true; fi
+      if [[ "$restore_failed" == "true" ]]; then
+        printf 'Some updater files or units could not be restored. Inspect the updater services before resuming the rollout.\n' >&2
+      fi
+      return "$status"
+    }
+    trap 'restore_updater_after_failed_repair "$?"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+  fi
 
 	# Quiesce both writers before bootstrap rewrites shared enrollment/floor
 	# state. Interrupted root journals remain durable for the new runner.
@@ -801,9 +848,10 @@ install_updater_foundation() {
   systemctl daemon-reload
 	runuser -u "$UPDATER_USER" -- "$UPDATER_RUNNER_PATH" updater enroll \
     || fail "unprivileged updater enrollment or first signed check failed"
+  signed_check_completed=true
   "$UPDATER_RUNNER_PATH" updater finalize-enrollment \
     || fail "failed to finalize updater enrollment and enable hardened units"
-}
+)
 
 install_version_slot() {
   local binary="$1"
@@ -937,6 +985,7 @@ main() {
 
   require_command chmod
   require_command chown
+  require_command cp
   require_command base64
   require_command install
   require_command ln

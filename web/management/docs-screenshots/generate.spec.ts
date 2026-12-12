@@ -12,7 +12,6 @@ import {
   type FixtureUpstream,
 } from "./fixtures";
 
-const setupToken = fixtureCredential("PLAYWRIGHT_SETUP_TOKEN");
 const username = "admin";
 const password = fixtureCredential("PLAYWRIGHT_ADMIN_PASSWORD");
 const managementPort = process.env.DOCS_SCREENSHOT_MANAGEMENT_PORT ?? "19091";
@@ -72,26 +71,24 @@ test.describe("docs screenshots", () => {
     try {
       upstream = await startFixtureUpstream();
 
-      await page.goto(`/?setup_token=${encodeURIComponent(setupToken)}`);
-      await expect(page.getByRole("heading", { name: "Setup admin", exact: true })).toBeVisible();
+      await page.goto("/");
+      await expect(page.getByRole("heading", { name: "Setup Admin", exact: true })).toBeVisible();
       await capture(page, "first_login_setup_admin.png");
 
       await authenticate(page, appBaseURL, {
         managementPort,
         managementBaseURL,
-        setupToken,
         username,
         password,
       });
 
       await logOut(page);
-      await expect(page.getByRole("heading", { name: "Log in", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Log in", exact: false })).toBeVisible();
       await capture(page, "login_page.png");
 
       await authenticate(page, appBaseURL, {
         managementPort,
         managementBaseURL,
-        setupToken,
         username,
         password,
       });
@@ -110,7 +107,7 @@ test.describe("docs screenshots", () => {
       });
 
       await page.waitForTimeout(6_000);
-      await gotoApp(page, "/#/overview", "Proxy overview");
+      await gotoApp(page, "/#/overview", "Overview");
       await capture(page, "dashboard_overview.png");
 
       await gotoApp(page, "/#/monitor/traffic", "Traffic flow");
@@ -167,16 +164,16 @@ test.describe("docs screenshots", () => {
 
       await gotoApp(page, "/#/policies/waf", "Traffic policy");
       await capture(page, "traffic_policies_waf_and_ratelimits.png");
-      await openFirstButton(page, "Edit WAF rule", "Edit WAF rule");
+      await openFirstButton(page, "Edit WAF rule", "Edit WAF Rule");
       await capture(page, "edit_waf_modal.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/policies/waf/captcha-providers", "Traffic policy");
-      await openFirstButton(page, "Edit captcha provider", "Edit captcha provider");
+      await gotoApp(page, "/#/policies/waf/captcha-providers", "Traffic Policy");
+      await openFirstButton(page, "Edit captcha provider", "Edit Captcha Provider");
       await capture(page, "waf_captcha_provider_modal.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/policies/cache", "Traffic policy");
+      await gotoApp(page, "/#/policies/cache", "Traffic Policy");
       await capture(page, "cache_settings_section.png");
       await openFirstButton(page, "Edit cache rule", "Edit cache rule");
       await capture(page, "edit_cache_modal.png");
@@ -274,7 +271,8 @@ async function closeModal(page: Page) {
 }
 
 async function logOut(page: Page) {
-  await page.getByRole("button", { name: "Log out" }).first().click();
+  await page.getByRole("button", { name: "Account menu for admin" }).click();
+  await page.getByText("Log out", { exact: true }).click();
   await expect(page.getByText("Log out of p2pstream?")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).last().click();
 }

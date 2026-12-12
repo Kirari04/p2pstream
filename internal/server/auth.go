@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/rs/zerolog/log"
 
 	p2pstreamv1 "p2pstream/gen/proto/p2pstream/v1"
 	"p2pstream/internal/authutil"
@@ -25,7 +23,6 @@ import (
 const (
 	sessionCookieName       = "p2pstream_session"
 	setupWindow             = 5 * time.Minute
-	setupTokenBytes         = 32
 	sessionDuration         = 7 * 24 * time.Hour
 	sessionTouchInterval    = 30 * time.Second
 	setupWindowExpiredError = "setup window expired; restart the server to retry setup"
@@ -156,9 +153,6 @@ func (s *authService) setupAdmin(
 	if !a.setupAvailable(time.Now()) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(setupWindowExpiredError))
 	}
-	if !a.validSetupToken(req.Msg.SetupToken) {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("valid setup token required"))
-	}
 
 	username := authutil.NormalizeUsername(req.Msg.Username)
 	if err := authutil.ValidateUsername(username); err != nil {
@@ -192,89 +186,6 @@ func (s *authService) setupAdmin(
 			Role:     protoRole(user.Role),
 		},
 	}), nil
-}
-
-func (a *App) initializeSetupToken(ctx context.Context) {
-	a.authService().initializeSetupToken(ctx)
-}
-
-func (s *authService) initializeSetupToken(ctx context.Context) {
-	a := s.app
-	if a == nil || a.DB == nil {
-		return
-	}
-	if token := strings.TrimSpace(a.Config.ManagementSetupToken); token != "" {
-		a.setupTokenHash = hashSetupToken(token)
-		return
-	}
-	count, err := s.db.CountUsers(ctx)
-	if err != nil {
-		log.Warn().Err(err).Msg("Failed to inspect setup state for setup token initialization")
-		return
-	}
-	if count > 0 {
-		return
-	}
-	token, tokenHash, err := newSetupToken()
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to generate setup token")
-		return
-	}
-	a.generatedSetupToken = token
-	a.setupTokenHash = tokenHash
-}
-
-func (a *App) LogGeneratedSetupToken(baseURL string) {
-	a.authService().logGeneratedSetupToken(baseURL)
-}
-
-func (s *authService) logGeneratedSetupToken(baseURL string) {
-	a := s.app
-	if a == nil || a.generatedSetupToken == "" {
-		return
-	}
-	a.setupTokenLogOnce.Do(func() {
-		log.Warn().
-			Str("setup_token", a.generatedSetupToken).
-			Str("url", setupURLWithToken(baseURL, a.generatedSetupToken)).
-			Msg("Initial setup requires this one-time setup token")
-	})
-}
-
-func setupURLWithToken(baseURL string, token string) string {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		return ""
-	}
-	return baseURL + "/?setup_token=" + token
-}
-
-func (a *App) validSetupToken(token string) bool {
-	return a.authService().validSetupToken(token)
-}
-
-func (s *authService) validSetupToken(token string) bool {
-	a := s.app
-	token = strings.TrimSpace(token)
-	if a == nil || a.setupTokenHash == "" || token == "" {
-		return false
-	}
-	got := hashSetupToken(token)
-	return subtle.ConstantTimeCompare([]byte(got), []byte(a.setupTokenHash)) == 1
-}
-
-func newSetupToken() (token string, tokenHash string, err error) {
-	buf := make([]byte, setupTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", "", err
-	}
-	token = base64.RawURLEncoding.EncodeToString(buf)
-	return token, hashSetupToken(token), nil
-}
-
-func hashSetupToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }
 
 func (a *App) Login(

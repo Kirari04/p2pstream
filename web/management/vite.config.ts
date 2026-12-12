@@ -29,12 +29,10 @@ export default defineConfig({
     proxy: {
       "/p2pstream.v1.AgentManagementService": {
         target: managementProxyTarget,
-        changeOrigin: true,
         secure: managementProxySecure,
       },
       "/environments/": {
         target: managementProxyTarget,
-        changeOrigin: true,
         secure: managementProxySecure,
       },
     },

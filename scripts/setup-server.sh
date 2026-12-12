@@ -22,7 +22,6 @@ fail() {
         else
             printf '%s\n' 'Do not start these Compose files against another installation. Existing data was not removed.' >&2
         fi
-        printf '%s\n' 'If .env was created, it contains MANAGEMENT_SETUP_TOKEN. Keep it private.' >&2
     fi
     exit 1
 }
@@ -107,7 +106,7 @@ compose() (
     unset P2PSTREAM_IMAGE P2PSTREAM_HTTP_PORT P2PSTREAM_HTTPS_PORT \
         P2PSTREAM_MANAGEMENT_PORT P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS \
         MANAGEMENT_BIND_ADDRESS MANAGEMENT_UI_DISABLED MANAGEMENT_PUBLIC_URL \
-        MANAGEMENT_SETUP_TOKEN MANAGEMENT_TLS_EXTRA_HOSTS \
+        MANAGEMENT_TLS_EXTRA_HOSTS \
         MANAGEMENT_TRUSTED_PROXY_CIDRS MANAGEMENT_CLIENT_IP_HEADER MANAGEMENT_CLIENT_IP_MODE \
         PUBLIC_MAX_HEADER_BYTES PUBLIC_MAX_REQUEST_BODY_BYTES \
         PUBLIC_REQUEST_BODY_IDLE_TIMEOUT_MILLIS PUBLIC_MAX_CONCURRENT_REQUESTS \
@@ -141,7 +140,6 @@ services:
       MANAGEMENT_BIND_ADDRESS: "${MANAGEMENT_BIND_ADDRESS:-0.0.0.0}"
       MANAGEMENT_UI_DISABLED: "${MANAGEMENT_UI_DISABLED:-false}"
       MANAGEMENT_PUBLIC_URL: "${MANAGEMENT_PUBLIC_URL:-https://localhost:8081}"
-      MANAGEMENT_SETUP_TOKEN: "${MANAGEMENT_SETUP_TOKEN:-}"
       MANAGEMENT_TLS_EXTRA_HOSTS: "${MANAGEMENT_TLS_EXTRA_HOSTS:-}"
       MANAGEMENT_TRUSTED_PROXY_CIDRS: "${MANAGEMENT_TRUSTED_PROXY_CIDRS:-}"
       MANAGEMENT_CLIENT_IP_HEADER: "${MANAGEMENT_CLIENT_IP_HEADER:-X-Forwarded-For}"
@@ -215,9 +213,6 @@ main() {
     case "$endpoint" in unix://*) ;; *) fail 'Setup requires a local Docker daemon using a Unix socket.' ;; esac
     check_fresh_inventory
     [ -n "$host" ] || find_host
-    token=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n') || fail 'Cannot generate a setup token.'
-    [ "${#token}" -eq 64 ] || fail 'Cannot generate a setup token.'
-    case "$token" in *[!0-9a-f]*) fail 'Cannot generate a setup token.' ;; esac
     project_id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || fail 'Cannot generate a Compose project name.'
     [ "${#project_id}" -eq 12 ] || fail 'Cannot generate a Compose project name.'
     case "$project_id" in *[!0-9a-f]*) fail 'Cannot generate a Compose project name.' ;; esac
@@ -233,8 +228,8 @@ main() {
         printf 'P2PSTREAM_HTTP_PORT=%s\n' "$http_port"
         printf 'P2PSTREAM_HTTPS_PORT=%s\n' "$https_port"
         printf 'P2PSTREAM_MANAGEMENT_PORT=%s\n' "$management_port"
+        printf '%s\n' 'P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1'
         printf 'MANAGEMENT_PUBLIC_URL=%s\n' "$management_url"
-        printf 'MANAGEMENT_SETUP_TOKEN=%s\n' "$token"
     } >"$directory/.env" || fail 'Cannot write .env.'
     compose config --quiet || fail 'Compose configuration validation failed.'
     compose pull || fail 'Image download failed.'
@@ -259,10 +254,10 @@ main() {
         if curl -q --fail --silent --insecure --noproxy '*' --proto '=https' \
             --connect-timeout 1 --max-time 2 --output /dev/null \
             "https://127.0.0.1:$management_port/"; then
-            printf '\nManagement HTTPS responded locally. Open: %s\n' "$management_url"
+            printf '\nManagement HTTPS responded locally. Open: https://localhost:%s\n' "$management_port"
+            printf 'Configured management URL for agents: %s\n' "$management_url"
             printf 'Deployment directory: %s\n' "$directory"
-            printf 'Setup token: %s\n' "$token"
-            printf '%s\n' 'Complete first-run setup in your browser. The initial certificate uses a private CA.'
+            printf '%s\n' 'Complete first-run setup from the server or through SSH port forwarding. The initial certificate uses a private CA.'
             return 0
         fi
         attempt=$((attempt + 1))

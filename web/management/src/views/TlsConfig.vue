@@ -10,12 +10,10 @@ import { NAlert, NButton, NCheckbox, NDataTable, NDrawer, NDrawerContent, NDropd
 import type { DataTableColumns, DropdownOption, UploadFileInfo } from "naive-ui";
 import { useManagementClient } from "@/composables/useManagementClient";
 import DisabledHint from "@/components/DisabledHint.vue";
-import EmptyState from "@/components/EmptyState.vue";
+import EmptyState from "@/components/kit/EmptyState.vue";
 import PublicTlsCertificateFacts from "@/components/public-tls/PublicTlsCertificateFacts.vue";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
-import MetricCard from "@/components/ui/MetricCard.vue";
-import MetricStrip from "@/components/ui/MetricStrip.vue";
-import PageHeader from "@/components/ui/PageHeader.vue";
+import PageHeader from "@/components/kit/PageHeader.vue";
 import SectionCard from "@/components/ui/SectionCard.vue";
 import SegmentedControl from "@/components/ui/SegmentedControl.vue";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
@@ -53,7 +51,6 @@ import {
   PublicDnsProvider,
   PublicListenerProtocol,
   PublicTlsCertificateSource,
-  PublicTlsCertificateStatus,
   type PublicTlsCertificate,
   type PublicTlsDnsCredential,
 } from "@/gen/proto/p2pstream/v1/management_pb";
@@ -103,15 +100,7 @@ const dnsCredentialOptions = computed(() => [
     value: credential.id.toString(),
   })),
 ]);
-const certificateErrors = computed(() => tlsCertificates.value.filter((cert) => cert.status === PublicTlsCertificateStatus.ERROR || Boolean(cert.lastError)).length);
 const busyDisabledReason = computed(() => isBusy.value ? BUSY_REASON : "");
-
-const summaryCards = computed(() => [
-  { label: "HTTPS listeners", value: httpsListeners.value.length.toString(), detail: "Certificate targets", tone: "default" as const },
-  { label: "Certificates", value: tlsCertificates.value.length.toString(), detail: "Configured mappings", tone: "default" as const },
-  { label: "Certificate errors", value: certificateErrors.value.toString(), detail: certificateErrors.value ? "Needs attention" : "None reported", tone: certificateErrors.value ? "error" as const : "default" as const },
-  { label: "DNS credentials", value: tlsDnsCredentials.value.length.toString(), detail: "For DNS-01 challenges", tone: "default" as const },
-]);
 
 type TlsTableRow =
   | { kind: "certificate"; key: string; cert: PublicTlsCertificate }
@@ -731,8 +720,8 @@ watch(tlsDnsCredentials, () => {
 </script>
 
 <template>
-  <div v-if="dashboard" class="stack-xl">
-    <PageHeader title="TLS" description="HTTPS certificate mappings and DNS credentials.">
+  <div v-if="dashboard" class="stack-lg">
+    <PageHeader title="TLS">
       <template #actions>
         <NButton secondary size="small" @click="openAddTlsCredentialModal">
           <template #icon><PlusIcon class="icon-sm" /></template>
@@ -745,18 +734,7 @@ watch(tlsDnsCredentials, () => {
       </template>
     </PageHeader>
 
-    <MetricStrip label="TLS summary">
-      <MetricCard
-        v-for="card in summaryCards"
-        :key="card.label"
-        :label="card.label"
-        :value="card.value"
-        :detail="card.detail"
-        :tone="card.tone"
-      />
-    </MetricStrip>
-
-    <SectionCard title="TLS certificates" description="Certificates served by HTTPS listeners, matched by hostname." flush>
+    <SectionCard title="TLS certificates" flush>
       <template #badge><NTag size="small" :bordered="false">{{ tlsCertificates.length }}</NTag></template>
       <NDataTable
         v-if="tlsTableRows.length"
@@ -796,7 +774,7 @@ watch(tlsDnsCredentials, () => {
       </template>
     </SectionCard>
 
-    <SectionCard title="DNS credentials" description="Credentials used for DNS-01 certificate challenges." flush>
+    <SectionCard title="DNS credentials" flush>
       <template #badge><NTag size="small" :bordered="false">{{ tlsDnsCredentials.length }}</NTag></template>
       <NDataTable
         v-if="tlsDnsCredentials.length"

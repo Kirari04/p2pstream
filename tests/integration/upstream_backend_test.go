@@ -20,7 +20,7 @@ import (
 )
 
 func TestPublicRouteTargetUpstreamConfigAPIValidationAndReadback(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)
@@ -74,7 +74,7 @@ func TestPublicRouteTargetUpstreamConfigAPIValidationAndReadback(t *testing.T) {
 }
 
 func TestPublicRouteTargetUpstreamResponseHeaderTimeoutAPI(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)
@@ -149,7 +149,7 @@ func TestPublicRouteTargetUpstreamResponseHeaderTimeoutAPI(t *testing.T) {
 }
 
 func TestPublicRouteTargetUpstreamConfigValidationRejectsInvalidInputs(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)
@@ -203,7 +203,7 @@ func TestPublicRouteTargetUpstreamConfigValidationRejectsInvalidInputs(t *testin
 }
 
 func TestStaticPublicRouteTargetClearsUpstreamConfig(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)
@@ -247,7 +247,7 @@ func TestDirectPublicRouteTargetAppliesUpstreamRequestConfig(t *testing.T) {
 
 	database := newTestDB(t)
 	listener := seedProxyRouteTargetListener(t, database, "direct-upstream-listener", targetSrv.URL, "direct", "")
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -299,7 +299,7 @@ func TestPublicRoutePathPrefixUsesSegmentBoundaries(t *testing.T) {
 	if _, err := createProxyRouteTarget(t, database, listener.ID, 1, "/api", apiSrv.URL, "direct", "", false); err != nil {
 		t.Fatalf("create api route target: %v", err)
 	}
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	status, err := app.StartProxyListener(context.Background())
 	if err != nil {
 		t.Fatalf("start proxy: %v", err)
@@ -335,7 +335,7 @@ func TestAgentPublicRouteTargetAppliesUpstreamRequestConfig(t *testing.T) {
 	defer targetSrv.Close()
 
 	database := newTestDB(t)
-	app := server.NewApp(testManagementConfig(config.Config{}), database)
+	app := server.NewApp(&config.Config{}, database)
 	mgmtSrv, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	agent, token := createRegisteredAgent(t, client, cookie, "upstream-agent", "Upstream Agent")

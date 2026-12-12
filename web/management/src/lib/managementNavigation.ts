@@ -4,12 +4,6 @@ export type ManagementNavigationItem = Readonly<{
   path: string;
   activePrefix?: string;
   children?: readonly ManagementNavigationItem[];
-  /**
-   * Route-backed sub-pages inside a page tab (for example WAF → Captcha
-   * providers). They extend breadcrumbs and the route label but are not
-   * rendered in the sidebar.
-   */
-  subpages?: readonly ManagementNavigationItem[];
 }>;
 
 export type ManagementNavigationGroup = Readonly<{
@@ -79,25 +73,27 @@ export const MANAGEMENT_NAVIGATION: readonly ManagementNavigationGroup[] = [
       },
       {
         key: "traffic-policy",
-        label: "Traffic policy",
+        label: "Traffic Policy",
         path: "/policies/rate-limits",
         activePrefix: "/policies",
         children: [
-          { key: "policy-rate-limits", label: "Rate limits", path: "/policies/rate-limits" },
+          { key: "policy-rate-limits", label: "Rate Limits", path: "/policies/rate-limits" },
+          // WAF rules live on the section path itself; its other pages nest below.
           {
             key: "policy-waf",
             label: "WAF",
             path: "/policies/waf",
             activePrefix: "/policies/waf",
-            subpages: [
-              { key: "policy-waf-captcha-providers", label: "Captcha providers", path: "/policies/waf/captcha-providers" },
+            children: [
+              { key: "policy-waf-captcha-providers", label: "Captcha Providers", path: "/policies/waf/captcha-providers" },
+              { key: "policy-waf-geoip", label: "GeoIP", path: "/policies/waf/geoip" },
+              { key: "policy-waf-trusted-proxies", label: "Trusted Proxies", path: "/policies/waf/trusted-proxies" },
             ],
           },
           { key: "policy-access", label: "Access", path: "/policies/access" },
           { key: "policy-cache", label: "Cache", path: "/policies/cache" },
           { key: "policy-retries", label: "Retries", path: "/policies/retries" },
-          { key: "policy-traffic-shaper", label: "Traffic shaper", path: "/policies/traffic-shaper" },
-          { key: "policy-visitor-identity", label: "Visitor identity", path: "/policies/visitor-identity" },
+          { key: "policy-traffic-shaper", label: "Traffic Shaper", path: "/policies/traffic-shaper" },
         ],
       },
       { key: "templates", label: "Templates", path: "/templates" },
@@ -109,7 +105,7 @@ export const MANAGEMENT_NAVIGATION: readonly ManagementNavigationGroup[] = [
     label: "System",
     items: [
       { key: "environments", label: "Environments", path: "/settings/environments" },
-      { key: "api-tokens", label: "API tokens", path: "/settings/api-tokens" },
+      { key: "api-tokens", label: "API Tokens", path: "/settings/api-tokens" },
       { key: "management-tls", label: "Management TLS", path: "/settings/management-tls", activePrefix: "/settings/management-tls" },
     ],
   },
@@ -136,7 +132,6 @@ export function isManagementNavigationItemActive(
   const path = normalizeManagementPath(currentPath);
   if (path === normalizeManagementPath(item.path)) return true;
   if (item.children?.some((child) => isManagementNavigationItemActive(child, path))) return true;
-  if (item.subpages?.some((subpage) => isManagementNavigationItemActive(subpage, path))) return true;
   if (!item.activePrefix) return false;
   const prefix = normalizeManagementPath(item.activePrefix);
   return path === prefix || path.startsWith(`${prefix}/`);
@@ -168,8 +163,6 @@ function findItemTrail(
   for (const item of items) {
     const childTrail = item.children ? findItemTrail(item.children, currentPath) : null;
     if (childTrail) return [item, ...childTrail];
-    const subpageTrail = item.subpages ? findItemTrail(item.subpages, currentPath) : null;
-    if (subpageTrail) return [item, ...subpageTrail];
     if (isManagementNavigationItemActive(item, currentPath)) return [item];
   }
   return null;

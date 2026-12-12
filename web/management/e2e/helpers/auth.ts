@@ -9,7 +9,6 @@ type GetSetupStateResponse = {
 export type AuthenticateOptions = {
   managementPort?: string;
   managementBaseURL?: string;
-  setupToken?: string;
   username?: string;
   password?: string;
   waitForEnvironmentSelect?: boolean;
@@ -17,14 +16,12 @@ export type AuthenticateOptions = {
 
 export const defaultUsername = "admin";
 export const defaultPassword = fixtureCredential("PLAYWRIGHT_ADMIN_PASSWORD");
-export const defaultSetupToken = fixtureCredential("PLAYWRIGHT_SETUP_TOKEN");
 
 export async function authenticate(page: Page, appBaseURL: string, options: AuthenticateOptions = {}) {
   const managementPort = options.managementPort ?? process.env.PLAYWRIGHT_MANAGEMENT_PORT ?? "19081";
   const managementBaseURL = options.managementBaseURL ?? `https://localhost:${managementPort}`;
   const username = options.username ?? defaultUsername;
   const password = options.password ?? defaultPassword;
-  const setupToken = options.setupToken ?? defaultSetupToken;
   const setupState = await connectRPC<GetSetupStateResponse>(
     page.request,
     managementBaseURL,
@@ -35,7 +32,6 @@ export async function authenticate(page: Page, appBaseURL: string, options: Auth
     await connectRPCWithRetry(page, managementBaseURL, "SetupAdmin", {
       username,
       password,
-      setupToken,
     });
   }
   const loginResponse = await connectRPCResponseWithRetry(page, managementBaseURL, "Login", {
@@ -56,7 +52,7 @@ export async function authenticate(page: Page, appBaseURL: string, options: Auth
   // page.goto() to another hash route isn't overwritten by the late redirect.
   await expect(page).toHaveURL(/#\/overview$/);
   if (options.waitForEnvironmentSelect !== false) {
-    await expect(page.getByTestId("environment-select")).toBeVisible();
+    await expect(page.locator('[data-testid="environment-select"]:visible, [data-testid="environment-select-compact"]:visible')).toBeVisible();
   }
 }
 

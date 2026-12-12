@@ -16,8 +16,8 @@ Use traffic shaping for large uploads, public file downloads, or protecting smal
 1. Open **Traffic policy -> Traffic shaper** and select **Add traffic shaper**.
 
    <figure class="doc-screenshot">
-     <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic policy Traffic shaper page showing its separate tab, rule filters, and compact rule table">
-     <figcaption>Traffic shaper and Cache are separate Traffic policy tabs. The execution-order strip shows shaping before route resolution and cache after route-target selection.</figcaption>
+     <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic Policy Traffic Shaper page showing its separate tab, rule filters, and compact rule table">
+     <figcaption>Traffic Shaper and Cache are separate Traffic Policy tabs.</figcaption>
    </figure>
 
 2. Match the traffic. Example for a downloads path:

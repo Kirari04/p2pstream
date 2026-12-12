@@ -23,7 +23,7 @@ class LocalFixtureTests(unittest.TestCase):
             shutil.copy2(SOURCE / name, self.root / name)
         self.env = {key: value for key, value in os.environ.items()
                     if key not in ("AGENT_TOKEN", "CONFIG_DIR", "MANAGEMENT_BIND_ADDRESS",
-                                   "PLAYWRIGHT_SETUP_TOKEN", "MAKEFLAGS", "MFLAGS")}
+                                   "MAKEFLAGS", "MFLAGS")}
         self.token_file = self.root / "p2pstream-data/.local-dev/agent-token"
 
     def run_command(self, args, **env):
@@ -100,7 +100,7 @@ class LocalFixtureTests(unittest.TestCase):
         self.token_file.parent.symlink_to(self.root, target_is_directory=True)
         self.assertNotEqual(self.run_command(["make", "dev-token-check"]).returncode, 0)
 
-    def test_sites_runner_requires_and_forwards_setup_token_in_private_cwd(self):
+    def test_sites_runner_binds_loopback_in_private_cwd(self):
         dist = self.root / "web/management/dist"
         dist.mkdir(parents=True)
         (dist / "index.html").write_text("fixture")
@@ -121,16 +121,12 @@ binary.chmod(0o700)
 ''')
         go.chmod(0o700)
         command = ["bash", "scripts/test-sites-e2e-server.sh"]
-        result = self.run_command(command, PATH=f"{stub_dir}:{self.env['PATH']}")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("must be supplied", result.stderr)
-        token = "d" * 64
         result = self.run_command(command, PATH=f"{stub_dir}:{self.env['PATH']}",
-                                  PLAYWRIGHT_SETUP_TOKEN=token, MANAGEMENT_BIND_ADDRESS="0.0.0.0",
+                                  MANAGEMENT_BIND_ADDRESS="0.0.0.0",
                                   MANAGEMENT_SETUP_TOKEN="must-not-leak", DATABASE_URL="must-not-use")
         self.assertEqual(result.returncode, 0, result.stderr)
         invocation = json.loads(result.stdout)
-        self.assertEqual(invocation["env"]["MANAGEMENT_SETUP_TOKEN"], token)
+        self.assertNotIn("MANAGEMENT_SETUP_TOKEN", invocation["env"])
         self.assertEqual(invocation["env"]["MANAGEMENT_BIND_ADDRESS"], "127.0.0.1")
         self.assertIn(invocation["cwd"], invocation["env"]["DATABASE_URL"])
         self.assertFalse(Path(invocation["cwd"]).exists())

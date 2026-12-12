@@ -1,0 +1,398 @@
+/*
+ * Shared presentation vocabulary for the Agents pages (Fleet, Activity, Updates).
+ * Everything here is prefixed `agents-` and only used by Agents views and their
+ * Agents-only components. Product scale: 0.75 / 0.875 / 1 / 1.125 / 1.5rem.
+ */
+
+/* ---------- Page header ---------- */
+
+.agents-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+}
+
+.agents-header {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.agents-header__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+
+.agents-header__title {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.agents-header h1 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1.1875rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+
+.agents-header__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ---------- State mark: shape + label, never color alone ---------- */
+
+.agents-state {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--app-text);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  --agents-tone: var(--app-text-muted);
+}
+
+.agents-state > i {
+  position: relative;
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  border: 2px solid var(--agents-tone);
+  border-radius: 999px;
+  background: var(--agents-tone);
+}
+
+.agents-state__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agents-state--strong {
+  font-weight: 600;
+}
+
+.agents-state--ok { --agents-tone: var(--app-success); }
+.agents-state--info { --agents-tone: var(--app-info); }
+.agents-state--progress { --agents-tone: var(--app-info); }
+.agents-state--warn { --agents-tone: var(--app-warning); }
+.agents-state--error { --agents-tone: var(--app-error); }
+.agents-state--idle { --agents-tone: var(--app-text-muted); }
+
+/* Hollow ring: idle / not participating. */
+.agents-state--idle > i {
+  background: transparent;
+}
+
+/* Half-filled ring: work in flight. */
+.agents-state--progress > i {
+  background: linear-gradient(90deg, var(--agents-tone) 50%, transparent 50%);
+}
+
+/* Diamond: needs attention. */
+.agents-state--warn > i {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.9);
+}
+
+/* Square: failed or blocked. */
+.agents-state--error > i {
+  border-radius: 1px;
+}
+
+/* ---------- Facts ledger: compact horizontal facts, not hero metrics ---------- */
+
+.agents-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 8px;
+  background: var(--app-panel);
+}
+
+.agents-facts--flush {
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.agents-fact {
+  display: grid;
+  align-content: start;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  background: var(--app-panel);
+  /* Dividers sit outside each fact; on the outer edge they are clipped under the frame. */
+  box-shadow: -1px -1px 0 0 var(--app-border-subtle);
+}
+
+.agents-fact dt {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.agents-fact dd {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--app-text);
+  font-family: var(--font-mono);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.agents-fact dd .agents-fact__unit {
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.agents-fact__detail {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.agents-fact--warn dd { color: var(--app-warning); }
+.agents-fact--error dd { color: var(--app-error); }
+
+.agents-fact__meter {
+  height: 0.25rem;
+  margin-top: 0.35rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-border) 70%, transparent);
+}
+
+.agents-fact__meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--app-success);
+  transform-origin: left center;
+  transition: transform 180ms ease-out;
+}
+
+.agents-fact__meter--warn > span { background: var(--app-warning); }
+
+/* ---------- Next action: what happened, and where to act ---------- */
+
+.agents-next {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25rem 0.75rem;
+  border: 1px solid var(--app-border-subtle);
+  border-left: 3px solid var(--agents-tone, var(--app-text-muted));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--agents-tone, var(--app-text-muted)) 6%, var(--app-panel));
+  padding: 0.75rem 1rem;
+  --agents-tone: var(--app-text-muted);
+}
+
+.agents-next--ok { --agents-tone: var(--app-success); }
+.agents-next--info,
+.agents-next--progress { --agents-tone: var(--app-info); }
+.agents-next--warn { --agents-tone: var(--app-warning); }
+.agents-next--error { --agents-tone: var(--app-error); }
+
+.agents-next > svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.1rem;
+  color: var(--agents-tone);
+}
+
+.agents-next__copy {
+  min-width: 0;
+}
+
+.agents-next__title {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.agents-next__detail {
+  max-width: 70ch;
+  margin: 0.15rem 0 0;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.agents-next__actions {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.agents-next-list {
+  display: grid;
+  gap: 0.5rem;
+}
+
+@media (min-width: 760px) {
+  .agents-next {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .agents-next > svg {
+    align-self: start;
+  }
+
+  .agents-next__actions {
+    grid-column: 3;
+    justify-content: flex-end;
+    margin-top: 0;
+  }
+}
+
+/* ---------- Panels: one surface, a header line, then content ---------- */
+
+.agents-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 8px;
+  background: var(--app-panel);
+  color: var(--app-text);
+}
+
+.agents-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding: 0.625rem 1rem;
+}
+
+.agents-panel__head + * {
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.agents-panel__heading {
+  min-width: 0;
+  flex: 1 1 18rem;
+}
+
+.agents-panel__heading h2 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.agents-panel__heading p {
+  max-width: 70ch;
+  margin: 0.2rem 0 0;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.agents-panel__meta {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 0.75rem;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+}
+
+.agents-count {
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agents-count strong {
+  color: var(--app-text);
+  font-weight: 600;
+}
+
+.agents-empty {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  text-align: start;
+}
+
+.agents-empty p {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.agents-empty strong {
+  color: var(--app-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* ---------- Row state rail used by tables and row lists ---------- */
+
+.agents-rail--warn { --agents-rail: var(--app-warning); }
+.agents-rail--error { --agents-rail: var(--app-error); }
+.agents-rail--progress,
+.agents-rail--info { --agents-rail: var(--app-info); }
+.agents-rail--ok { --agents-rail: transparent; }
+.agents-rail--idle { --agents-rail: transparent; }
+
+.n-data-table-tr[class*="agents-rail--"] .n-data-table-td:first-child,
+.agents-rail-row[class*="agents-rail--"] {
+  box-shadow: inset 3px 0 0 var(--agents-rail, transparent);
+}
+
+.agents-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agents-fact__meter > span {
+    transition: none;
+  }
+}

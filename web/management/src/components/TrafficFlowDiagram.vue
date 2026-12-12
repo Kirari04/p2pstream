@@ -12,20 +12,22 @@ import {
   type NodeTypesObject,
 } from "@vue-flow/core";
 import { NButton } from "naive-ui";
+import SegmentedControl from "@/components/ui/SegmentedControl.vue";
+import TrafficFlowColumnLabel from "@/components/TrafficFlowColumnLabel.vue";
 import TrafficFlowEdge from "@/components/TrafficFlowEdge.vue";
 import TrafficFlowNode from "@/components/TrafficFlowNode.vue";
-import SegmentedControl from "@/components/ui/SegmentedControl.vue";
 import {
   CACHE_KEY,
   TrafficRequestPathCache,
   createTrafficFlowConfigIndex,
-  type TrafficFlowDetail,
   type TrafficRequestPathCacheEntry,
+  type TrafficFlowDetail,
 } from "@/lib/trafficFlowLayout";
 import {
   buildTrafficFlowGraph,
   buildTrafficFlowEdgeRoutes,
   cacheStatusForTone,
+  compactTrafficFlowColumns,
   cacheTonePriority,
   edgeKey,
   nodeBounds,
@@ -55,6 +57,7 @@ import {
   type CacheNodeStatus,
   type CacheStorePulse,
   type Point,
+  type TrafficColumnLabelData,
   type TrafficNodeData,
   type VisualToken,
 } from "@/lib/trafficFlowModel";
@@ -68,41 +71,90 @@ import {
 import type { GetPublicProxyConfigResponse } from "@/gen/proto/p2pstream/v1/management_pb";
 import type { TrafficFlowEditRequest } from "@/types/trafficFlowEdit";
 import type { TraceRequest } from "@/types/trafficTrace";
-import { diagnosticInspectionText } from "@/lib/diagnosticText";
+import { diagnosticExcerpt, diagnosticInspectionText } from "@/lib/diagnosticText";
+import type { TrafficFlowNodeFilter, TrafficFlowSummary } from "@/lib/trafficFlowSummary";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 
 const props = withDefaults(
   defineProps<{
     config: GetPublicProxyConfigResponse | null;
+    /** Requests animated as moving dots (newest first). */
     requests: TraceRequest[];
+    /** Wider retained window used for observed nodes and the latest-problem lookup. */
+    windowRequests?: TraceRequest[];
+    summary?: TrafficFlowSummary | null;
+    nodeFilter?: TrafficFlowNodeFilter | null;
     tracingEnabled?: boolean;
   }>(),
-  { tracingEnabled: false },
+  { tracingEnabled: false, windowRequests: undefined, summary: null, nodeFilter: null },
 );
+
+const detail = defineModel<TrafficFlowDetail>("detail", { default: "sites" });
+const detailOptions: { value: TrafficFlowDetail; label: string }[] = [
+  { value: "sites", label: "Sites" },
+  { value: "routes", label: "Routes" },
+];
 
 const emit = defineEmits<{
   (event: "select", request: TraceRequest): void;
   (event: "active-change", count: number): void;
   (event: "skipped-change", count: number): void;
   (event: "edit-node", request: TrafficFlowEditRequest): void;
+  (event: "filter-node", filter: TrafficFlowNodeFilter): void;
 }>();
+
+type ColumnGroup = { key: string; label: string; columns: number[] };
+
+const COLUMN_GROUPS: ColumnGroup[] = [
+  { key: "entry", label: "Entry", columns: [0] },
+  { key: "listeners", label: "Listeners", columns: [1] },
+  { key: "policy", label: "Policy", columns: [2, 3, 4] },
+  { key: "routes", label: "Routes", columns: [5] },
+  { key: "targets", label: "Targets", columns: [6] },
+  { key: "delivery", label: "Delivery", columns: [7, 8, 9] },
+  { key: "exit", label: "Client", columns: [10] },
+];
+const COLUMN_LABEL_HEIGHT = 22;
+const COLUMN_LABEL_GAP = 26;
+/** Below this zoom node text is unreadable; narrow canvases pan instead of shrinking further. */
+const MIN_READABLE_ZOOM = 0.5;
+const FIT_PADDING_PX = 24;
+
+const KIND_LABELS: Record<TrafficNodeData["kind"], string> = {
+  ingress: "Entry",
+  listener: "Listener",
+  waf: "WAF",
+  "rate-limit": "Rate limit",
+  "traffic-shaper": "Traffic shaper",
+  cache: "Cache",
+  route: "Route",
+  site: "Site",
+  target: "Target",
+  redirect: "Redirect",
+  agent: "Agent",
+  upstream: "Upstream",
+  response: "Response",
+};
+
+const legendItems = [
+  { key: "in-flight", label: "In flight" },
+  { key: "success", label: "Completed" },
+  { key: "client-error", label: "4xx, blocked, or limited" },
+  { key: "server-error", label: "5xx or failed" },
+] as const;
+
+const numberFormat = new Intl.NumberFormat();
 
 const nodeTypes: NodeTypesObject = {
   traffic: markRaw(TrafficFlowNode),
+  trafficColumn: markRaw(TrafficFlowColumnLabel),
 };
 const edgeTypes: EdgeTypesObject = {
   trafficBypass: markRaw(TrafficFlowEdge),
 };
 
-const detailStorageKey = "p2pstream:traffic-flow-detail";
-const detailOptions: { value: TrafficFlowDetail; label: string }[] = [
-  { value: "sites", label: "Sites" },
-  { value: "routes", label: "Routes" },
-];
-
-const { fitView, viewport } = useVueFlow(FLOW_ID);
-const detail = ref<TrafficFlowDetail>(loadDetailPreference());
+const { fitView, setViewport, viewport } = useVueFlow(FLOW_ID);
 const configIndex = computed(() => createTrafficFlowConfigIndex(props.config));
 const requestPathCache = new TrafficRequestPathCache();
 const tokenMotionPlanCache = new Map<string, MotionPlan>();
@@ -111,6 +163,7 @@ const visualTokens = ref<VisualToken[]>([]);
 const cacheStorePulses = ref<CacheStorePulse[]>([]);
 const rafNow = ref(typeof performance === "undefined" ? Date.now() : performance.now());
 const skippedVisualizations = ref(0);
+const isDiagramClipped = ref(false);
 const isAnimationStressed = ref(false);
 const seenRequestIds = new Set<string>();
 const seenCacheStorePulseRequestIds = new Set<string>();
@@ -120,13 +173,21 @@ let frameStressState = resetFrameStressState();
 let resizeObserver: ResizeObserver | null = null;
 let resizeFitTimer: number | null = null;
 
-const layout = computed(() => buildTrafficFlowGraph({
+const graphRequests = computed(() => props.windowRequests ?? props.requests);
+const hasTrafficWindow = computed(() => (props.summary?.total ?? 0) > 0);
+
+const layout = computed(() => compactTrafficFlowColumns(buildTrafficFlowGraph({
   config: props.config,
-  requests: props.requests,
+  requests: graphRequests.value,
   configIndex: configIndex.value,
   requestPath: cachedRequestPath,
   detail: detail.value,
-}));
+})));
+const diagramHeight = computed(() => {
+  const rows = layout.value.nodes.map((node) => node.y);
+  const span = rows.length ? Math.max(...rows) - Math.min(...rows) : 0;
+  return `${span + NODE_HEIGHT + COLUMN_LABEL_HEIGHT + COLUMN_LABEL_GAP + FIT_PADDING_PX * 2}px`;
+});
 
 const activeCacheStatus = computed<CacheNodeStatus | undefined>(() => {
   const cacheNode = layout.value.nodeByKey.get(CACHE_KEY);
@@ -149,7 +210,7 @@ const activeCacheStatus = computed<CacheNodeStatus | undefined>(() => {
   return candidates.sort((a, b) => cacheTonePriority(b.tone) - cacheTonePriority(a.tone))[0];
 });
 
-const flowNodes = computed<Node<TrafficNodeData>[]>(() =>
+const trafficNodes = computed<Node<TrafficNodeData>[]>(() =>
   layout.value.nodes.map((node) => ({
     id: node.key,
     type: "traffic",
@@ -169,31 +230,77 @@ const flowNodes = computed<Node<TrafficNodeData>[]>(() =>
       editTargets: node.editTargets,
       agentStatus: node.agentStatus,
       cacheStatus: node.kind === "cache" ? activeCacheStatus.value ?? node.cacheStatus : node.cacheStatus,
+      traffic: hasTrafficWindow.value ? props.summary?.nodes.get(node.key) ?? { through: 0, problems: 0 } : undefined,
+      focused: props.nodeFilter?.nodeKey === node.key,
     },
   })),
 );
+
+const columnLabelNodes = computed<Node<TrafficColumnLabelData>[]>(() => {
+  const nodes = layout.value.nodes;
+  if (!nodes.length) return [];
+  const top = Math.min(...nodes.map((node) => node.y)) - COLUMN_LABEL_GAP - COLUMN_LABEL_HEIGHT;
+  const labels: Node<TrafficColumnLabelData>[] = [];
+  for (const group of COLUMN_GROUPS) {
+    const groupNodes = nodes.filter((node) => group.columns.includes(node.column));
+    if (!groupNodes.length) continue;
+    const left = Math.min(...groupNodes.map((node) => node.x));
+    const right = Math.max(...groupNodes.map((node) => node.x)) + NODE_WIDTH;
+    labels.push({
+      id: `column:${group.key}`,
+      type: "trafficColumn",
+      position: { x: left, y: top },
+      width: right - left,
+      height: COLUMN_LABEL_HEIGHT,
+      style: { width: `${right - left}px`, height: `${COLUMN_LABEL_HEIGHT}px` },
+      selectable: false,
+      draggable: false,
+      connectable: false,
+      focusable: false,
+      data: { label: group.key === "routes" && detail.value === "sites" ? "Sites" : group.label },
+    });
+  }
+  return labels;
+});
+
+const flowNodes = computed<Node[]>(() => [...columnLabelNodes.value, ...trafficNodes.value]);
 
 const flowEdges = computed<Edge[]>(() =>
   layout.value.edges.map((edge) => {
     const key = edgeKey(edge.from, edge.to);
     const route = edgeRoutes.value.get(key);
+    const traffic = props.summary?.edges.get(key);
+    const through = traffic?.through ?? 0;
+    const problems = traffic?.problems ?? 0;
+    // An edge reads as failing only when most of its traffic stopped with a problem
+    // at its target; the target node itself always carries the exact problem count.
+    const failing = problems > 0 && problems * 2 >= through;
+    const stroke = failing
+      ? "var(--app-error)"
+      : through > 0
+        ? "var(--app-text-muted)"
+        : "color-mix(in srgb, var(--app-border), var(--app-text-muted) 45%)";
+    const maxThrough = Math.max(1, props.summary?.total ?? 1);
+    const strokeWidth = through > 0 ? 1.5 + 2 * Math.sqrt(through / maxThrough) : 1.25;
     return {
       id: key,
       source: edge.from,
       target: edge.to,
       type: edge.route === "default" ? "default" : "trafficBypass",
-      animated: props.tracingEnabled,
+      animated: false,
       selectable: false,
       focusable: false,
+      class: failing ? "traffic-edge-problem" : through > 0 ? "traffic-edge-active" : "traffic-edge-idle",
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: "var(--app-border)",
-        width: 16,
-        height: 16,
+        color: stroke,
+        markerUnits: "userSpaceOnUse",
+        width: 20,
+        height: 20,
       },
       style: {
-        stroke: "var(--app-border)",
-        strokeWidth: 1.25,
+        stroke,
+        strokeWidth,
       },
       data: {
         path: route?.path,
@@ -202,16 +309,22 @@ const flowEdges = computed<Edge[]>(() =>
   }),
 );
 
-const accessibleFlowNodes = computed(() => layout.value.nodes.map((node) => ({
-  key: node.key,
-  kind: node.kind.replaceAll("-", " "),
-  label: diagnosticInspectionText(node.label || "—"),
-  subLabel: diagnosticInspectionText(node.subLabel || "—"),
-  status: diagnosticInspectionText(node.cacheStatus?.label || node.agentStatus?.label || ""),
-  editTargets: node.editTargets,
-})));
-
 const edgeRoutes = computed(() => buildTrafficFlowEdgeRoutes(layout.value));
+
+const stopViews = computed(() => (props.summary?.stops ?? []).map((stop) => {
+  const node = layout.value.nodeByKey.get(stop.nodeKey);
+  const rawLabel = node?.label || stop.nodeKey;
+  const exactLabel = diagnosticInspectionText(rawLabel);
+  const kind = node ? KIND_LABELS[node.kind] : "Step";
+  const kindIsLabel = kind.toLocaleLowerCase() === rawLabel.toLocaleLowerCase();
+  return {
+    ...stop,
+    label: diagnosticExcerpt(rawLabel, 40).text,
+    exactLabel,
+    kind: kindIsLabel ? "" : kind,
+    accessibleName: kindIsLabel ? exactLabel : `${kind} ${exactLabel}`,
+  };
+}));
 
 const motionNodeBoxes = computed(() => {
   const boxes = new Map<string, MotionNodeBox>();
@@ -330,6 +443,17 @@ watch(
   { immediate: true, flush: "post" },
 );
 
+// Refit when the set of stage columns changes (for example a WAF step first
+// appears), since compaction shifts every downstream column.
+watch(
+  () => [...new Set(layout.value.nodes.map((node) => node.column))].sort((a, b) => a - b).join(","),
+  (signature, previous) => {
+    if (!didInitialFit || !previous || signature === previous) return;
+    scheduleDiagramFit();
+  },
+  { flush: "post" },
+);
+
 watch(
   () => props.config,
   () => {
@@ -338,12 +462,6 @@ watch(
   },
   { flush: "post" },
 );
-
-watch(detail, (value) => {
-  saveDetailPreference(value);
-  // Vue Flow syncs the new node set after this render; fit once it has.
-  scheduleDiagramFit();
-}, { flush: "post" });
 
 watch(
   motionLayoutSignature,
@@ -545,22 +663,6 @@ function cachedRequestPath(request: TraceRequest) {
   return requestPathCache.get(request, configIndex.value, detail.value);
 }
 
-function loadDetailPreference(): TrafficFlowDetail {
-  try {
-    return window.localStorage.getItem(detailStorageKey) === "routes" ? "routes" : "sites";
-  } catch {
-    return "sites";
-  }
-}
-
-function saveDetailPreference(value: TrafficFlowDetail) {
-  try {
-    window.localStorage.setItem(detailStorageKey, value);
-  } catch {
-    // Storage can be unavailable (private mode, quota); the choice then lasts for this page only.
-  }
-}
-
 function motionPlanForCachedPath(requestId: string, cached: TrafficRequestPathCacheEntry): MotionPlan {
   const signature = `${cached.signature}|${cached.targetIndex.toString()}|${motionLayoutSignature.value}`;
   const cacheKey = `${requestId}\u0000${signature}`;
@@ -624,7 +726,33 @@ function handleVisibilityChange() {
 }
 
 function fitDiagram(duration = 240) {
-  void fitView({ padding: 0.18, duration, maxZoom: 1.1 });
+  const shell = flowShellRef.value;
+  const nodes = layout.value.nodes;
+  if (!shell || !nodes.length || !shell.clientWidth || !shell.clientHeight) {
+    isDiagramClipped.value = false;
+    void fitView({ padding: 0.18, duration, maxZoom: 1.1 });
+    return;
+  }
+  const left = Math.min(...nodes.map((node) => node.x));
+  const right = Math.max(...nodes.map((node) => node.x)) + NODE_WIDTH;
+  const top = Math.min(...nodes.map((node) => node.y)) - COLUMN_LABEL_GAP - COLUMN_LABEL_HEIGHT;
+  const bottom = Math.max(...nodes.map((node) => node.y)) + NODE_HEIGHT;
+  const width = shell.clientWidth - FIT_PADDING_PX * 2;
+  const height = shell.clientHeight - FIT_PADDING_PX * 2;
+  const fitZoom = Math.min(width / (right - left), height / (bottom - top));
+  if (fitZoom >= MIN_READABLE_ZOOM) {
+    isDiagramClipped.value = false;
+    void fitView({ padding: 0.18, duration, maxZoom: 1.1 });
+    return;
+  }
+  // Keep the entry visible when the graph needs panning at a readable scale.
+  const zoom = MIN_READABLE_ZOOM;
+  isDiagramClipped.value = true;
+  void setViewport({
+    x: FIT_PADDING_PX - left * zoom,
+    y: FIT_PADDING_PX + Math.max(0, (height - (bottom - top) * zoom) / 2) - top * zoom,
+    zoom,
+  }, { duration });
 }
 
 function scheduleDiagramFit() {
@@ -639,23 +767,43 @@ function scheduleDiagramFit() {
 }
 
 function handleNodeClick(event: NodeMouseEvent) {
+  if (event.node.type !== "traffic") return;
   const data = event.node.data as TrafficNodeData | undefined;
+  const nodeLabel = diagnosticInspectionText(data?.label || event.node.id);
+  if (event.event.target instanceof Element && event.event.target.closest("[data-show-node-traces]")) {
+    emit("filter-node", { nodeKey: event.node.id, nodeLabel, mode: "through" });
+    return;
+  }
   const targets = data?.editTargets ?? [];
   if (!targets.length) return;
   emit("edit-node", {
     nodeKey: event.node.id,
-    nodeLabel: diagnosticInspectionText(data?.label || event.node.id),
+    nodeLabel,
     targets,
   });
 }
 
-function editAccessibleNode(node: (typeof accessibleFlowNodes.value)[number]) {
-  if (!node.editTargets.length) return;
-  emit("edit-node", {
-    nodeKey: node.key,
-    nodeLabel: node.label,
-    targets: node.editTargets,
+function revealFocusedNode(event: FocusEvent) {
+  if (!flowShellRef.value || !(event.target instanceof HTMLElement)) return;
+  const node = event.target.closest(".vue-flow__node");
+  if (!node) return;
+  const canvas = flowShellRef.value.getBoundingClientRect();
+  const bounds = node.getBoundingClientRect();
+  if (bounds.left >= canvas.left && bounds.right <= canvas.right && bounds.top >= canvas.top && bounds.bottom <= canvas.bottom) return;
+  void setViewport({
+    ...viewport.value,
+    x: viewport.value.x + (canvas.left + canvas.right - bounds.left - bounds.right) / 2,
+    y: viewport.value.y + (canvas.top + canvas.bottom - bounds.top - bounds.bottom) / 2,
   });
+}
+
+function filterByStop(stop: (typeof stopViews.value)[number]) {
+  emit("filter-node", { nodeKey: stop.nodeKey, nodeLabel: stop.exactLabel, mode: "stopped" });
+}
+
+function openLatestAtStop(stop: (typeof stopViews.value)[number]) {
+  const request = graphRequests.value.find((item) => item.requestId === stop.latestRequestId);
+  if (request) emit("select", request);
 }
 
 function isTokenNearCache(token: VisualToken, point: Point): boolean {
@@ -678,15 +826,36 @@ function clamp(value: number, min: number, max: number): number {
 </script>
 
 <template>
-  <section class="traffic-flow-region" aria-label="Traffic flow diagram">
-    <div ref="flowShellRef" class="traffic-flow-shell" :class="{ 'traffic-flow-stressed': isAnimationStressed }">
-      <div class="flow-status">
-        <span>{{ visualTokens.length }} rendered</span>
-        <span v-if="skippedVisualizations" class="flow-overflow">+{{ skippedVisualizations }} not rendered</span>
-        <SegmentedControl v-model="detail" class="flow-detail" label="Diagram detail" :options="detailOptions" />
+  <section class="traffic-flow-region" aria-labelledby="traffic-flow-title">
+    <header class="flow-header">
+      <div class="flow-header__title">
+        <h2 id="traffic-flow-title">Request flow</h2>
+        <span v-if="!hasTrafficWindow" class="flow-header__caption">Configured paths</span>
+      </div>
+      <div class="flow-header__tools">
+        <ul v-if="hasTrafficWindow" class="flow-legend" aria-label="Request dot colors">
+          <li v-for="item in legendItems" :key="item.key">
+            <span class="flow-legend__dot" :class="`traffic-token-${item.key}`" aria-hidden="true" />
+            {{ item.label }}
+          </li>
+        </ul>
+        <div v-if="visualTokens.length || skippedVisualizations || isDiagramClipped" class="flow-status" aria-live="off">
+          <span v-if="visualTokens.length">{{ visualTokens.length }} moving</span>
+          <span v-if="skippedVisualizations" class="flow-overflow">+{{ skippedVisualizations }} not drawn</span>
+          <span v-if="isDiagramClipped">Drag to pan</span>
+        </div>
+        <SegmentedControl v-model="detail" label="Diagram detail" :options="detailOptions" />
         <NButton size="small" secondary attr-type="button" aria-label="Fit traffic flow to view" @click="fitDiagram()">Fit</NButton>
       </div>
+    </header>
 
+    <div
+      ref="flowShellRef"
+      class="traffic-flow-shell"
+      :class="{ 'traffic-flow-stressed': isAnimationStressed }"
+      :style="{ '--flow-content-height': diagramHeight }"
+      @focusin="revealFocusedNode"
+    >
       <VueFlow
         :id="FLOW_ID"
         class="traffic-vue-flow"
@@ -707,7 +876,7 @@ function clamp(value: number, min: number, max: number): number {
         :delete-key-code="null"
         :selection-key-code="null"
         :multi-selection-key-code="null"
-        aria-label="Visual traffic flow. Use the synchronized node list below for keyboard access."
+        aria-label="Traffic flow diagram"
         @node-click="handleNodeClick"
       />
 
@@ -740,56 +909,128 @@ function clamp(value: number, min: number, max: number): number {
       </div>
     </div>
 
-    <details class="traffic-node-index">
-      <summary>Keyboard node list <span>{{ accessibleFlowNodes.length }} nodes</span></summary>
-      <p>Values below are exact, with invisible characters and backslashes shown explicitly.</p>
-      <ul>
-        <li v-for="node in accessibleFlowNodes" :key="node.key">
-          <button
-            v-if="node.editTargets.length"
-            type="button"
-            :aria-label="`Edit ${node.kind} ${node.label}`"
-            @click="editAccessibleNode(node)"
-          >
-            <span class="traffic-node-index__kind">{{ node.kind }}</span>
-            <bdi dir="ltr">{{ node.label }}</bdi>
-            <small><bdi dir="ltr">{{ node.subLabel }}</bdi></small>
-            <small v-if="node.status" class="traffic-node-index__status"><bdi dir="ltr">Status: {{ node.status }}</bdi></small>
-            <span class="traffic-node-index__action">Edit</span>
-          </button>
-          <div v-else>
-            <span class="traffic-node-index__kind">{{ node.kind }}</span>
-            <bdi dir="ltr">{{ node.label }}</bdi>
-            <small><bdi dir="ltr">{{ node.subLabel }}</bdi></small>
-            <small v-if="node.status" class="traffic-node-index__status"><bdi dir="ltr">Status: {{ node.status }}</bdi></small>
-          </div>
-        </li>
-      </ul>
-    </details>
+    <aside v-if="stopViews.length" class="flow-problems" aria-labelledby="traffic-flow-stops-title">
+      <details>
+        <summary id="traffic-flow-stops-title">Where problems stopped · {{ numberFormat.format(summary?.problems ?? 0) }}</summary>
+        <ol class="flow-stops">
+          <li v-for="stop in stopViews" :key="stop.nodeKey">
+            <button
+              type="button"
+              class="flow-stop"
+              :class="{ 'flow-stop--active': nodeFilter?.mode === 'stopped' && nodeFilter.nodeKey === stop.nodeKey }"
+              :aria-label="`Show ${stop.problems} problem ${stop.problems === 1 ? 'trace' : 'traces'} that stopped at ${stop.accessibleName}`"
+              @click="filterByStop(stop)"
+            >
+              <span v-if="stop.kind" class="flow-stop__kind">{{ stop.kind }}</span>
+              <bdi class="flow-stop__label" :class="{ 'flow-stop__label--named': stop.kind }" dir="ltr" :title="stop.exactLabel">{{ stop.label }}</bdi>
+              <span class="flow-stop__count">{{ numberFormat.format(stop.problems) }}</span>
+            </button>
+            <button
+              type="button"
+              class="flow-stop__latest"
+              :aria-label="`Open latest problem trace at ${stop.accessibleName}`"
+              @click="openLatestAtStop(stop)"
+            >
+              Open latest
+            </button>
+          </li>
+        </ol>
+      </details>
+    </aside>
   </section>
 </template>
 
 <style scoped>
-/* One bordered surface: the canvas and its keyboard node list share a frame. */
 .traffic-flow-region {
   display: grid;
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--app-border-subtle);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--app-panel);
+}
+
+.flow-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 1rem;
+  border-bottom: 1px solid var(--app-border-subtle);
+  padding: 0.5rem 1rem;
+}
+
+.flow-header__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.625rem;
+  min-width: 0;
+}
+
+.flow-header h2 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.flow-header__caption {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+}
+
+.flow-header__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+  margin: 0;
+  padding: 0;
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  list-style: none;
+}
+
+.flow-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.flow-legend__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.flow-status {
+  display: flex;
+  gap: 0.5rem;
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-overflow {
+  color: var(--app-warning);
 }
 
 .traffic-flow-shell {
   position: relative;
-  height: min(58vh, 540px);
-  min-height: 360px;
+  height: clamp(12rem, var(--flow-content-height), max(14rem, min(58vh, 30rem)));
+  min-width: 0;
   contain: layout paint style;
   overflow: hidden;
-  background:
-    radial-gradient(circle, var(--app-border) 1px, transparent 1.25px),
-    var(--app-panel-muted);
-  background-size: 24px 24px;
+  background: var(--app-panel-muted);
 }
 
 .traffic-vue-flow {
@@ -799,38 +1040,117 @@ function clamp(value: number, min: number, max: number): number {
   color: var(--app-text);
 }
 
-.flow-status {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 7;
-  display: flex;
+.flow-problems {
+  border-top: 1px solid var(--app-border-subtle);
+  padding-inline: 1.25rem;
+}
+
+.flow-problems summary {
+  padding-block: 0.6875rem;
+  color: var(--app-text);
+  cursor: pointer;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.flow-stops {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-stops li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  border: 1px solid var(--app-border-subtle);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--app-panel) 90%, transparent);
-  padding: 4px 4px 4px 10px;
+  gap: 0.5rem;
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.flow-stops li:last-child {
+  border-bottom: 1px solid var(--app-border-subtle);
+}
+
+.flow-stop {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 0.75rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0.5rem 0.25rem;
+  color: var(--app-text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 150ms ease-out;
+}
+
+.flow-stop:hover {
+  background: var(--app-hover);
+}
+
+.flow-stop--active {
+  box-shadow: inset 2px 0 0 var(--app-accent);
+  background: var(--app-accent-soft);
+}
+
+.flow-stop__kind {
+  grid-column: 1;
   color: var(--app-text-muted);
-  font-family: var(--font-mono);
   font-size: 0.75rem;
+}
+
+.flow-stop__label {
+  grid-column: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.flow-stop__label--named {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.flow-stop__count {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: var(--app-error);
+  font-size: 1rem;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
-  backdrop-filter: blur(8px);
+  font-weight: 600;
 }
 
-.flow-status :deep(.n-button),
-.flow-detail {
-  font-family: var(--font-body);
+.flow-stop__latest {
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0.375rem 0.25rem;
+  color: var(--app-accent);
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-/* Sits inside the toolbar's own surface, so the track blends into it. */
-.flow-detail {
-  padding: 0.125rem;
+.flow-stop__latest:hover {
+  text-decoration: underline;
 }
 
-.flow-overflow {
-  color: var(--app-warning);
+.flow-stop:focus-visible,
+.flow-stop__latest:focus-visible,
+.flow-problems summary:focus-visible {
+  outline: 2px solid var(--app-focus);
+  outline-offset: 2px;
 }
 
 .traffic-token-layer {
@@ -851,111 +1171,8 @@ function clamp(value: number, min: number, max: number): number {
   background: transparent;
   padding: 0;
   pointer-events: auto;
-  transition: opacity 160ms ease;
+  transition: opacity 160ms ease-out;
   will-change: transform, opacity;
-}
-
-.traffic-node-index {
-  border-top: 1px solid var(--app-border-subtle);
-}
-
-.traffic-node-index summary {
-  display: flex;
-  min-height: 2.5rem;
-  cursor: pointer;
-  list-style-position: inside;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.75rem 1.25rem;
-  color: var(--app-text);
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-
-.traffic-node-index summary span,
-.traffic-node-index > p {
-  color: var(--app-text-muted);
-  font-size: 0.75rem;
-  font-weight: 400;
-}
-
-.traffic-node-index > p {
-  margin: 0;
-  padding: 0 1.25rem 0.5rem;
-}
-
-.traffic-node-index ul {
-  display: grid;
-  max-height: 18rem;
-  overflow: auto;
-  margin: 0;
-  padding: 0 1.25rem 0.75rem;
-  list-style: none;
-}
-
-.traffic-node-index li {
-  border-top: 1px solid var(--app-border-subtle);
-}
-
-.traffic-node-index li > div,
-.traffic-node-index li > button {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-  border: 0;
-  background: transparent;
-  padding: 0.625rem 0;
-  color: var(--app-text);
-  text-align: left;
-}
-
-.traffic-node-index li > button {
-  cursor: pointer;
-}
-
-.traffic-node-index li > button:hover {
-  color: var(--app-accent);
-}
-
-.traffic-node-index bdi {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  direction: ltr;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  unicode-bidi: isolate;
-}
-
-.traffic-node-index small {
-  min-width: 0;
-  grid-column: 2;
-  color: var(--app-text-muted);
-}
-
-.traffic-node-index__status {
-  grid-column: 2;
-}
-
-.traffic-node-index__kind {
-  color: var(--app-text-muted);
-  font-size: 0.75rem;
-  font-weight: 500;
-}
-
-.traffic-node-index__kind::first-letter {
-  text-transform: uppercase;
-}
-
-.traffic-node-index__action {
-  grid-column: 3;
-  grid-row: 1 / span 2;
-  color: var(--app-accent);
-  font-size: 0.75rem;
-  font-weight: 500;
 }
 
 .traffic-token-dot,
@@ -964,30 +1181,39 @@ function clamp(value: number, min: number, max: number): number {
   inset: 50% auto auto 50%;
   border-radius: 999px;
   transform: translate(-50%, -50%);
+  background: currentColor;
 }
 
 .traffic-token-dot {
   width: 11px;
   height: 11px;
-  box-shadow: 0 0 14px currentColor;
+  box-shadow: 0 0 0 2px var(--app-panel);
 }
 
 .traffic-token-halo {
-  width: 25px;
-  height: 25px;
-  opacity: 0.18;
-  animation: token-pulse 1.25s ease-out infinite;
+  width: 24px;
+  height: 24px;
+  opacity: 0.16;
+}
+
+.traffic-token:hover .traffic-token-halo,
+.traffic-token:focus-visible .traffic-token-halo {
+  opacity: 0.32;
+}
+
+.traffic-token:focus-visible {
+  outline: 2px solid var(--app-focus);
+  outline-offset: -8px;
+  border-radius: 999px;
 }
 
 .traffic-token-in-flight {
   color: var(--app-accent);
 }
 
-.traffic-token-success {
-  color: var(--app-success);
-}
-
-.traffic-token-cache-hit {
+.traffic-token-success,
+.traffic-token-cache-hit,
+.traffic-token-cache-stored {
   color: var(--app-success);
 }
 
@@ -999,10 +1225,6 @@ function clamp(value: number, min: number, max: number): number {
   color: var(--app-text-muted);
 }
 
-.traffic-token-cache-stored {
-  color: var(--app-success);
-}
-
 .traffic-token-client-error {
   color: var(--app-warning);
 }
@@ -1012,20 +1234,15 @@ function clamp(value: number, min: number, max: number): number {
   color: var(--app-error);
 }
 
-.traffic-token-dot,
-.traffic-token-halo {
-  background: currentColor;
-}
-
 .traffic-token-cache-near .traffic-token-dot {
   width: 13px;
   height: 13px;
 }
 
 .traffic-token-cache-near .traffic-token-halo {
-  width: 34px;
-  height: 34px;
-  opacity: 0.28;
+  width: 32px;
+  height: 32px;
+  opacity: 0.26;
 }
 
 .traffic-cache-store-pulse {
@@ -1034,17 +1251,14 @@ function clamp(value: number, min: number, max: number): number {
   left: 0;
   width: 74px;
   height: 74px;
-  border: 1px solid color-mix(in srgb, var(--app-success) 85%, transparent);
+  border: 1px solid var(--app-success);
   border-radius: 999px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--app-success) 24%, transparent) 0%, color-mix(in srgb, var(--app-success) 8%, transparent) 44%, transparent 68%);
-  box-shadow: 0 0 28px color-mix(in srgb, var(--app-success) 22%, transparent);
   pointer-events: none;
   animation: cache-store-pulse 900ms ease-out both;
   will-change: transform, opacity;
 }
 
 .traffic-flow-stressed .traffic-token-halo {
-  animation: none;
   opacity: 0.08;
 }
 
@@ -1060,110 +1274,58 @@ function clamp(value: number, min: number, max: number): number {
   cursor: grabbing;
 }
 
-:deep(.vue-flow__node-traffic) {
+:deep(.vue-flow__node-traffic),
+:deep(.vue-flow__node-trafficColumn) {
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 
-:deep(.vue-flow__edge-path) {
-  stroke: var(--app-border);
-  stroke-width: 1.25;
+:deep(.vue-flow__node-trafficColumn) {
+  pointer-events: none;
 }
 
-:deep(.vue-flow__edge.animated .vue-flow__edge-path) {
-  stroke-dasharray: 6 8;
-  animation: flow-dash 850ms linear infinite;
+:deep(.vue-flow__edge-path) {
+  transition: stroke 160ms ease-out, stroke-width 160ms ease-out;
 }
 
 :deep(.vue-flow__attribution) {
   display: none;
 }
 
-@keyframes token-pulse {
-  0% {
-    transform: translate(-50%, -50%) scale(0.65);
-    opacity: 0.24;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(1.35);
-    opacity: 0;
-  }
-}
-
-@keyframes flow-dash {
-  to {
-    stroke-dashoffset: -14;
-  }
-}
-
 @keyframes cache-store-pulse {
   0% {
     width: 30px;
     height: 30px;
-    border-color: var(--app-success);
+    opacity: 1;
   }
   100% {
     width: 78px;
     height: 78px;
-    border-color: transparent;
+    opacity: 0;
   }
 }
 
 @media (max-width: 640px) {
-  .traffic-flow-shell {
-    height: 420px;
-  }
-
-  .flow-status {
-    left: 12px;
-    right: auto;
-  }
-
-  .traffic-node-index summary,
-  .traffic-node-index > p,
-  .traffic-node-index ul {
+  .flow-problems {
     padding-inline: 1rem;
-  }
-
-  .traffic-node-index li > div,
-  .traffic-node-index li > button {
-    grid-template-columns: 1fr auto;
-  }
-
-  .traffic-node-index__kind {
-    grid-column: 1 / -1;
-  }
-
-  .traffic-node-index small {
-    grid-column: 1;
-  }
-
-  .traffic-node-index__status {
-    grid-column: 1;
-  }
-
-  .traffic-node-index__action {
-    grid-column: 2;
-    grid-row: 2 / span 2;
   }
 }
 
 @media (pointer: coarse) {
-  .flow-status :deep(.n-button),
-  .traffic-node-index summary,
-  .traffic-node-index li > button {
+  .flow-header :deep(.n-button),
+  .flow-problems summary,
+  .flow-stop,
+  .flow-stop__latest {
     min-height: 44px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .traffic-token-halo {
-    animation: none;
-  }
-
-  :deep(.vue-flow__edge.animated .vue-flow__edge-path) {
-    animation: none;
+  .traffic-token,
+  .flow-stop,
+  :deep(.vue-flow__edge-path) {
+    transition: none;
   }
 
   .traffic-cache-store-pulse {

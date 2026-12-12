@@ -181,6 +181,25 @@ describe("agentSetupSnippets", () => {
     })).toThrow("exact live tunnel version and commit");
   });
 
+  test("repairs an enrolled updater without a live build report or tunnel token", () => {
+    const snippet = linuxManagedUpdaterBootstrapSnippet({
+      managementUrl: "https://mgmt.example.test:8081/",
+      agentId: "agent-existing",
+      updaterEnrollmentToken: "p2puet_one-time",
+      agentUpdateAuthorityPublicKeyBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      agentUpdateAuthorityKeyId: "a".repeat(64),
+      agentUpdateAuthorityEpoch: 9n,
+      currentTunnelVersion: "",
+      currentTunnelCommit: "",
+      repository: "ExampleUser/p2pstream",
+      version: "v1.2.3",
+    }, true);
+    expect(snippet).toContain("P2PSTREAM_UPDATER_ENROLLMENT_TOKEN='p2puet_one-time'");
+    expect(snippet).not.toContain("P2PSTREAM_EXISTING_TUNNEL_");
+    expect(snippet).not.toContain("AGENT_TOKEN=");
+    expect(snippet).not.toContain("EnvironmentFile=");
+  });
+
   test("uses immutable staging prereleases in Linux installer snippets", () => {
     const version = "v1.2.3-staging.17";
     const snippet = linuxInstallSnippet({ ...baseInput, version });

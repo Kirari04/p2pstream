@@ -242,10 +242,7 @@ type App struct {
 	ProxyIsRunning atomic.Bool
 	ProxyLastError atomic.Pointer[string]
 
-	setupMu             sync.Mutex
-	setupTokenHash      string
-	generatedSetupToken string
-	setupTokenLogOnce   sync.Once
+	setupMu sync.Mutex
 
 	proxyMu                   sync.Mutex
 	proxyServiceActive        bool
@@ -367,7 +364,6 @@ func NewAppWithError(cfg *config.Config, database *db.DB) (*App, error) {
 	app.applyServices(newAppServices(cfg, app))
 	if database != nil {
 		app.closeStaleAgentConnections(context.Background(), time.Now().UTC())
-		app.initializeSetupToken(context.Background())
 		app.ensureBootstrapAgent(context.Background())
 		if err := app.loadAgentUpdateCordons(context.Background()); err != nil {
 			return nil, fmt.Errorf("load managed-update cordons: %w", err)

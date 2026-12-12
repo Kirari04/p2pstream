@@ -205,7 +205,7 @@ export function linuxUninstallSnippet(input: Pick<AgentSetupSnippetInput, "insta
   return releaseInstallerCommand(["P2PSTREAM_UNINSTALL_CONFIRM=full-purge"], normalizeRepository(input.repository), normalizeReleaseVersion(input.version), "uninstall-agent.sh", path);
 }
 
-export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstrapSnippetInput): string {
+export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstrapSnippetInput, repair = false): string {
   const repository = normalizeRepository(input.repository);
   const version = normalizeReleaseVersion(input.version);
   requirePinnedLinuxVersion(version);
@@ -219,7 +219,7 @@ export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstr
   if (!enrollmentToken || !authorityPublicKey || !/^[0-9a-f]{64}$/.test(authorityKeyId) || input.agentUpdateAuthorityEpoch <= 0n) {
     throw new Error("Managed updates require the one-time enrollment token and pinned management authority.");
   }
-  if (!isValidReleaseVersion(currentTunnelVersion) || !/^[0-9a-f]{40}$/.test(currentTunnelCommit)) {
+  if (!repair && (!isValidReleaseVersion(currentTunnelVersion) || !/^[0-9a-f]{40}$/.test(currentTunnelCommit))) {
     throw new Error("Updater bootstrap requires the exact live tunnel version and commit observed by management.");
   }
   const parts = [
@@ -231,8 +231,10 @@ export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstr
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_PUBLIC_KEY_BASE64=${shellQuote(authorityPublicKey)}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_KEY_ID=${shellQuote(authorityKeyId)}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_EPOCH=${shellQuote(input.agentUpdateAuthorityEpoch.toString())}`,
-    `P2PSTREAM_EXISTING_TUNNEL_VERSION=${shellQuote(currentTunnelVersion)}`,
-    `P2PSTREAM_EXISTING_TUNNEL_COMMIT=${shellQuote(currentTunnelCommit)}`,
+    ...(repair ? [] : [
+      `P2PSTREAM_EXISTING_TUNNEL_VERSION=${shellQuote(currentTunnelVersion)}`,
+      `P2PSTREAM_EXISTING_TUNNEL_COMMIT=${shellQuote(currentTunnelCommit)}`,
+    ]),
     `P2PSTREAM_REPOSITORY=${shellQuote(repository)}`,
     `P2PSTREAM_VERSION=${shellQuote(version)}`,
   ];

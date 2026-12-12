@@ -85,7 +85,32 @@ export function deriveOverviewAttention(input: OverviewAttentionInput): Overview
   const proxy = input.status?.proxy ?? input.config?.proxy;
   const proxyError = firstNonEmpty(proxy?.lastError, input.status?.proxyLastError);
 
-  if (proxy?.state === ProxyState.ERROR || proxyError) {
+  const listenerStatuses = runtimeListenerStatuses(input);
+  const enabledListenerIds = new Map(
+    (input.config?.listeners ?? []).map((listener) => [listener.id.toString(), listener.enabled]),
+  );
+  const relevantListeners = listenerStatuses.filter((listener) => {
+    const configuredEnabled = enabledListenerIds.get(listener.listenerId.toString());
+    return configuredEnabled ?? !listener.disabled;
+  });
+  const listenersWithErrors = relevantListeners.filter((listener) => (
+    listener.state === ProxyState.ERROR || firstNonEmpty(listener.lastError) !== ""
+  ));
+  const listenerErrors = new Set(listenersWithErrors);
+  const downListeners = relevantListeners.filter((listener) => (
+    !listenerErrors.has(listener) &&
+    !listener.running &&
+    listener.state === ProxyState.STOPPED
+  ));
+
+  // Compare full messages before bounding their display text. A shared
+  // prefix on two long errors does not make them the same incident.
+  const rawProxyError = proxy?.lastError.trim() || input.status?.proxyLastError?.trim();
+  const reportedByListener = listenersWithErrors.some((listener) =>
+    !rawProxyError || listener.lastError.trim() === rawProxyError,
+  );
+
+  if (!reportedByListener && (proxy?.state === ProxyState.ERROR || proxyError)) {
     items.push(item({
       key: "proxy-error",
       severity: "error",
@@ -107,25 +132,6 @@ export function deriveOverviewAttention(input: OverviewAttentionInput): Overview
       actionRoute: "/proxy/listeners",
     }));
   }
-
-  const listenerStatuses = runtimeListenerStatuses(input);
-  const enabledListenerIds = new Map(
-    (input.config?.listeners ?? []).map((listener) => [listener.id.toString(), listener.enabled]),
-  );
-  const relevantListeners = listenerStatuses.filter((listener) => {
-    const configuredEnabled = enabledListenerIds.get(listener.listenerId.toString());
-    return configuredEnabled ?? !listener.disabled;
-  });
-  const listenersWithErrors = relevantListeners.filter((listener) => (
-    listener.state === ProxyState.ERROR || firstNonEmpty(listener.lastError) !== ""
-  ));
-  const listenerErrors = new Set(listenersWithErrors);
-  const downListeners = relevantListeners.filter((listener) => (
-    !listenerErrors.has(listener) &&
-    !listener.running &&
-    listener.state !== ProxyState.STARTING &&
-    listener.state !== ProxyState.STOPPING
-  ));
 
   if (listenersWithErrors.length > 0) {
     const firstError = listenersWithErrors.map((listener) => firstNonEmpty(listener.lastError)).find(Boolean);

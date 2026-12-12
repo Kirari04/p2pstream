@@ -13,7 +13,7 @@ import (
 )
 
 func TestRegisteredAgentTunnelAuthAndDuplicates(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	mgmtSrv, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 

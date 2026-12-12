@@ -52,11 +52,11 @@ Use Headers and Debug temporarily because they can expose operational details an
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic page showing tracing controls, trace state, a live request-flow diagram, pause action, and keyboard node list">
+  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic page showing tracing controls, trace state, a live request-flow diagram, and pause action">
   <figcaption>Monitor → Traffic can pause live updates, search or filter recent traces, and render sampled request paths across listeners, policies, route and target selection, cache decisions, agents, upstreams, and responses.</figcaption>
 </figure>
 
-The flow diagram groups routes by site by default. Switch **Diagram detail** to **Routes** to see each route and target as its own node.
+Tab to editable steps in the flow diagram and press Enter to open their settings. Select a step’s trace count to filter recent traces. When requests fail, **Where problems stopped** lists the steps that stopped them and links to the affected traces.
 
 The trace-details drawer complements the flow diagram when one request needs deeper inspection. It starts with the outcome, resolved flow, lifecycle, and policy decisions; exact headers, raw attributes, and debug data remain progressively disclosed at the tracing levels that capture them.
 

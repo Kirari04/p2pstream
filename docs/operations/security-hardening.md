@@ -21,7 +21,7 @@ Use this before exposing management beyond a private network, after adding agent
    - For a native process, set `MANAGEMENT_BIND_ADDRESS=127.0.0.1` when a reverse proxy or SSH tunnel on the same host fronts management. In Compose, keep the container's listener reachable by Docker forwarding; use `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1` to restrict the published host port. A proxy in a separate container needs a reachable container address, not that container's loopback.
    - Prefer firewall allowlists, VPN, or a private admin network for `8081`.
    - Set `MANAGEMENT_PUBLIC_URL` to the real management URL used by browsers and agents.
-   - Set at least 32 characters of cryptographically random data as `MANAGEMENT_SETUP_TOKEN` before first setup, or capture the generated startup token from trusted logs.
+   - Complete first-admin setup before making management accessible from untrusted networks.
    - If a reverse proxy fronts management, set `MANAGEMENT_TRUSTED_PROXY_CIDRS` only to that proxy's network ranges and choose the header/mode it actually enforces. Leave it empty for direct access; never trust a broad catch-all range.
    - Use `ENV=production` or `MANAGEMENT_COOKIE_SECURE=true` when management is accessed over HTTPS.
    - For API-only management, set `MANAGEMENT_UI_DISABLED=true`; the ConnectRPC API and agent Yamux tunnel stay available.
@@ -50,8 +50,8 @@ Use this before exposing management beyond a private network, after adding agent
    - Back up `/data/certs/management` so agents can continue trusting the same management CA after restore.
    - Before trusting a remote environment's discovered certificate, compare its full SHA-256 fingerprint with the remote server over an independently trusted channel.
 
-5. Scope WAF, rate-limit, shaper, and cache rules by host/path/method so broad policies do not catch unrelated traffic. Manage each policy type from its own tab under **Traffic policy**.
-6. Under **Traffic policy → Visitor identity**, leave trusted-proxy sources disabled unless that source actually connects to the public listener. When enabling one, firewall the origin to the provider's published ranges for a preset or to the administrator-configured peer CIDRs for a custom proxy, so clients cannot bypass the trusted hop.
+5. Scope WAF, rate-limit, shaper, and cache rules by host/path/method so broad policies do not catch unrelated traffic. Manage each policy type from its own tab under **Traffic Policy**.
+6. Under **Traffic Policy → WAF → Trusted Proxies**, leave trusted-proxy sources disabled unless that source actually connects to the public listener. When enabling one, firewall the origin to the provider's published ranges for a preset or to the administrator-configured peer CIDRs for a custom proxy, so clients cannot bypass the trusted hop.
 7. In the same section, prefer a dedicated single-IP header for custom proxies when the last trusted proxy overwrites it. Use chain parsing only when every trusted hop and its CIDRs are understood.
 8. For geo allow-only rules, keep unknown-country handling on **Apply rule** unless an intentional fail-open path is required.
 
@@ -102,7 +102,6 @@ Review:
 - `/data` is persistent and backed up.
 - Management is HTTPS.
 - Management exposure is intentional and firewall/VPN rules match that decision.
-- First-admin setup token handling is documented for operators.
 - `MANAGEMENT_PUBLIC_URL` is correct.
 - Unused listeners and agents are disabled or deleted.
 - Every agent that needs non-loopback access has an explicit destination allowlist, or a documented reason for `AGENT_ALLOW_ANY_TARGET=true`.
