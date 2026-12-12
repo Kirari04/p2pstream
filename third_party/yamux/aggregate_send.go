@@ -53,7 +53,7 @@ func (s *Stream) sendAggregateData(body []byte) (aggregateSendOutcome, error) {
 		return aggregateSendRejected, ErrConnectionWriteTimeout
 	default:
 	}
-	frame := make(header, headerSize+len(body))
+	frame := a.takeSendFrame(headerSize + len(body))
 	copy(frame[headerSize:], body)
 	ready := &sendReady{Hdr: frame, Err: make(chan error, 1), ownedData: true}
 	// The worker must not observe the header until acceptance commits flags and
@@ -74,7 +74,9 @@ func (s *Stream) sendAggregateData(body []byte) (aggregateSendOutcome, error) {
 		err = ErrConnectionWriteTimeout
 	}
 	if !accepted {
+		// The frame never reached the queue; this caller still holds its slot.
 		ready.Hdr = nil
+		a.returnSendFrame(frame)
 	}
 	frame = nil
 	ready.mu.Unlock()
@@ -107,8 +109,39 @@ func (session *Session) waitAggregateSendCompletion(ready *sendReady, timeout <-
 
 func (s *Session) releaseAggregateSend(ready *sendReady) {
 	if ready.ownedData {
+		frame := ready.Hdr
 		ready.Hdr = nil
+		s.aggregate.returnSendFrame(frame)
 		<-s.aggregate.sendSlots
+	}
+}
+
+// takeSendFrame returns a frame of exactly size bytes. The caller holds a send
+// slot. Header bytes are encoded and the payload copied before the frame is
+// published, so reused backing contents are never observable.
+func (a *aggregateWindow) takeSendFrame(size int) header {
+	if size <= aggregateSendFrameCapacity {
+		select {
+		case frame := <-a.sendFrames:
+			return header(frame[:size])
+		default:
+		}
+		if size-headerSize >= aggregateSendFrameReuseThreshold {
+			return make(header, size, aggregateSendFrameCapacity)
+		}
+	}
+	return make(header, size)
+}
+
+// returnSendFrame retains a full-size backing for the next sender. It must run
+// before the owning send slot is released.
+func (a *aggregateWindow) returnSendFrame(frame []byte) {
+	if cap(frame) != aggregateSendFrameCapacity {
+		return
+	}
+	select {
+	case a.sendFrames <- frame[:0]:
+	default:
 	}
 }
 
@@ -122,6 +155,16 @@ func (s *Session) closeAggregateSends() {
 		select {
 		case ready := <-s.sendCh:
 			s.releaseAggregateSend(ready)
+			continue
+		default:
+		}
+		break
+	}
+	// Submitters are fenced and the sender has been joined, so no frame can be
+	// returned after this point. Drop the idle backings with the session.
+	for {
+		select {
+		case <-a.sendFrames:
 		default:
 			return
 		}

@@ -69,6 +69,15 @@ allocation allowance cannot exceed one quarter of the session limit, preserving
 room for other streams when one peer fragments or stalls its data. Pool memory
 accounting includes chunk and slab overhead rather than payload bytes alone.
 
+A pool slab allocates only its chunk descriptors. A chunk receives its 4 KiB
+payload storage the first time it is borrowed, outside the ledger lock, with one
+allocation covering every unbacked chunk of that borrow (at most one DATA
+frame). The free list is last-in first-out, so a session's physical storage
+follows the most it has ever buffered at once, not its advertised window, and an
+idle session holds descriptors only. Storage stays with its chunk until the pool
+closes. Reservations are unchanged: `AggregateReceiveWindowMemory` still charges
+every unit of the window, so admission remains an upper bound.
+
 Aggregate receivers detect stalled holders using **actual allocation units
 consumed by Read**, independently of sender fairness. One session monitor ticks
 every quarter of `AggregateReceivePressureTimeout` (zero selects one second).
@@ -168,6 +177,14 @@ addition to receive storage and stream working buffers. Completion releases a
 frame's slot only after the socket write returns and its storage is detached;
 shutdown joins the sender and fences submissions before clearing queued frames.
 This reservation remains session-owned even if the application stream closes.
+
+Payloads of at least 8 KiB use a full-size frame backing that the session
+retains for the next sender instead of allocating per frame. A backing is taken
+only while its slot is held and returned before that slot is released, so
+in-flight plus idle backings never exceed the eight reserved frames. Smaller
+payloads borrow an idle backing when one exists and otherwise allocate exactly,
+so sessions that only carry small frames retain nothing. Shutdown drops idle
+backings after the sender is joined.
 
 DATA and FIN/RST share the ordered FIFO. Establishment flags are consumed only
 after DATA acceptance, serialized with stream control publication. Pending
