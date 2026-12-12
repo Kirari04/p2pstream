@@ -191,10 +191,12 @@ func TestComposeAutoSetup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Service hashes omit the Docker name of a top-level named volume.
+		// Check both fields omitted by Compose hashes and a change to the
+		// updater itself, including when host and container use different CLIs.
 		for i, drift := range []string{
 			strings.Replace(config, "\n  updater-control:\n", "\n  updater-control:\n    name: "+project+"-other\n", 1),
 			strings.Replace(config, "scale: ${P2PSTREAM_UPDATER_REPLICAS:-1}", "scale: 0", 1),
+			strings.Replace(config, "HOME: /tmp", "HOME: /other", 1),
 		} {
 			id, _ := fixtureCompose("ps", "-q", "p2pstream")
 			if err = os.WriteFile("compose.yaml", []byte(drift), 0600); err != nil {
@@ -209,7 +211,7 @@ func TestComposeAutoSetup(t *testing.T) {
 				}
 			}
 			reason, _ := v["lastError"].(string)
-			if !strings.Contains(reason, []string{"control volume changed", "one server and one updater"}[i]) || v["busy"] == true {
+			if !strings.Contains(reason, []string{"control volume changed", "one server and one updater", "Updater settings differ"}[i]) || v["busy"] == true {
 				t.Fatal("unexpected drift check result", v)
 			}
 			if err = os.WriteFile("compose.yaml", []byte(config), 0600); err != nil {

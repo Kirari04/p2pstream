@@ -22,6 +22,30 @@ def run(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def test_updater_hash_compatibility():
+    matches = runpy.run_path(str(tool))["matches_updater_hash"]
+    # Same fixture as TestComposeV2UpdaterHash. The host can be on either
+    # side of the version change after an updater handoff.
+    v2 = "b34849349fb566e890ec81c2afd1907047ff4da5232e415f777a8fcb902ab224"
+    v5 = "1b6d61c0ebfd6f877f1e4a156238624ee0b41964a97263f30b2f4062a215bc25"
+    for version, peer, expected, actual in [("2.38.2", "5.8.1", v2, v5), ("5.8.1", "2.38.2", v5, v2)]:
+        legacy = version.startswith("2.")
+        service = dict(scale=1, command=None, entrypoint=None, image="updater:test", networks={"default": None},
+                       volumes=[dict(type="bind", source="/var/run/docker.sock", target="/var/run/docker.sock",
+                                     bind={} if legacy else {"create_host_path": False}),
+                                dict(type="bind", source="/srv/test", target="/deployment",
+                                     bind={"create_host_path": True} if legacy else {}),
+                                dict(type="volume", source="updater-control", target="/run/p2pstream-updates", volume={})])
+        assert matches(service, expected, actual, version, peer)
+        assert not matches(service, expected, actual, version, version)
+        assert not matches(service, expected, "0" * 64, version, peer)
+        service["volumes"][1]["source"] = "/srv/other"
+        assert not matches(service, expected, actual, version, peer)
+
+
+test_updater_hash_compatibility()
+
+
 image = run("docker", "image", "inspect", "-f", "{{index .RepoDigests 0}}",
             os.environ["P2PSTREAM_UPDATER_TEST_IMAGE"])
 with tempfile.TemporaryDirectory() as temp:

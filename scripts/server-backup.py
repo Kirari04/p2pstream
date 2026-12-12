@@ -133,6 +133,33 @@ def validate_model(folder, meta, journal):
     return data["source"], transaction
 
 
+def matches_updater_hash(service, expected, actual, host_version, container_version):
+    # A handoff can replace a Compose 2 container with one created by the
+    # bundled Compose 5. Only accept the two encodings of the same model.
+    versions = (host_version.split(".")[0], container_version.split(".")[0])
+    if versions not in (("2", "5"), ("5", "2")):
+        return False
+    model = {k: service[k] for k in sorted(service) if k not in ("depends_on", "scale")}
+
+    def digest_model():
+        raw = json.dumps(model, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(raw.encode()).hexdigest()
+
+    if digest_model() != expected:
+        return False
+    model["volumes"] = [dict(m) for m in service.get("volumes", [])]
+    for mount in model["volumes"]:
+        if "bind" not in mount:
+            continue
+        if mount["bind"] == {}:
+            mount["bind"] = {"create_host_path": versions[0] == "5"}
+        elif mount["bind"] == {"create_host_path": versions[0] == "2"}:
+            mount["bind"] = {}
+        else:
+            return False
+    return digest_model() == actual
+
+
 def check_running(folder, meta, info, updater):
     services = {"p2pstream": info}
     if updater:
@@ -140,8 +167,13 @@ def check_running(folder, meta, info, updater):
     model = json.loads(saved_config(folder, meta, "--format", "json"))
     for name, container in services.items():
         labels = container["Config"]["Labels"]
-        if (labels["com.docker.compose.project"] != meta["project"] or
-                saved_config(folder, meta, "--hash", name) != name + " " + labels["com.docker.compose.config-hash"]):
+        expected = saved_config(folder, meta, "--hash", name).removeprefix(name + " ")
+        actual = labels["com.docker.compose.config-hash"]
+        matches = expected == actual
+        if not matches and name == "server-updater":
+            matches = matches_updater_hash(model["services"][name], expected, actual,
+                                           compose("version", "--short"), labels.get("com.docker.compose.version", ""))
+        if labels["com.docker.compose.project"] != meta["project"] or not matches:
             raise SystemExit("Compose settings differ. Persist shell settings in .env and recreate before backup")
         if "server-updater" in model["services"]:
             control = [m for m in container["Mounts"] if m["Destination"] == "/run/p2pstream-updates"]

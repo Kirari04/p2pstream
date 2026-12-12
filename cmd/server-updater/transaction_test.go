@@ -55,6 +55,34 @@ func TestRecoveryReusesPreparedFile(t *testing.T) {
 	}
 }
 
+func TestComposeV2UpdaterHash(t *testing.T) {
+	// Compose 5.8.1 config --format json and Compose 2.38.2 config --hash
+	// for the same service with the standard socket, deployment and control mounts.
+	const hash = "b34849349fb566e890ec81c2afd1907047ff4da5232e415f777a8fcb902ab224"
+	const model = `{"services":{"server-updater":{
+		"scale":1,"command":null,"entrypoint":null,"image":"updater:test","networks":{"default":null},
+		"volumes":[
+			{"type":"bind","source":"/var/run/docker.sock","target":"/var/run/docker.sock","bind":{"create_host_path":false}},
+			{"type":"bind","source":"/srv/test","target":"/deployment","bind":{}},
+			{"type":"volume","source":"updater-control","target":"/run/p2pstream-updates","volume":{}}
+		]
+	}}}`
+	if !matchesComposeV2Updater(model, hash) {
+		t.Fatal("identical service rejected across Compose versions")
+	}
+	for _, change := range [][2]string{
+		{"updater:test", "updater:other"},
+		{"/srv/test", "/srv/other"},
+		{"false", "true"},
+		{`"bind":{}`, `"bind":{"propagation":"shared"}`},
+		{`"command":null`, `"command":["other"]`},
+	} {
+		if matchesComposeV2Updater(strings.Replace(model, change[0], change[1], 1), hash) {
+			t.Fatalf("accepted changed service %v", change)
+		}
+	}
+}
+
 func TestHelperWatchdog(t *testing.T) {
 	fakeDocker(t, `case "$1" in
  ps) echo "$STATE";;

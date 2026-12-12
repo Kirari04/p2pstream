@@ -3,6 +3,9 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -304,11 +307,68 @@ func verifyServices(offline bool) error {
 			if err != nil {
 				return err
 			}
-			hash, err := docker("inspect", "-f", `{{index .Config.Labels "com.docker.compose.config-hash"}}`, id)
-			if err != nil || len(hash) != 64 || expected != name+" "+hash {
+			labels, err := docker("inspect", "-f", `{{index .Config.Labels "com.docker.compose.config-hash"}} {{index .Config.Labels "com.docker.compose.version"}}`, id)
+			hash, version, _ := strings.Cut(labels, " ")
+			matches := expected == name+" "+hash
+			if !matches && strings.HasPrefix(version, "2.") {
+				matches = matchesComposeV2Updater(raw, hash)
+			}
+			if err != nil || len(hash) != 64 || !matches {
 				return errors.New("Updater settings differ from Compose. Persist settings in .env and recreate the updater")
 			}
 		}
 	}
 	return nil
+}
+
+// Compose 2 and the bundled Compose 5 omit opposite defaults for
+// bind.create_host_path. Reproduce the v2 hash of the same resolved service
+// when the container was created by v2. Never fall back to a partial match.
+func matchesComposeV2Updater(raw, hash string) bool {
+	var model struct {
+		Services map[string]map[string]json.RawMessage
+	}
+	if json.Unmarshal([]byte(raw), &model) != nil {
+		return false
+	}
+	service := model.Services["server-updater"]
+	// Compose excludes these from its service hash. Scale is checked separately.
+	delete(service, "depends_on")
+	delete(service, "scale")
+	// Preserve Compose's mount field order and reject unknown options.
+	var volumes []struct {
+		Type     string `json:"type"`
+		Source   string `json:"source"`
+		Target   string `json:"target"`
+		ReadOnly bool   `json:"read_only,omitempty"`
+		Bind     *struct {
+			CreateHostPath *bool `json:"create_host_path,omitempty"`
+		} `json:"bind,omitempty"`
+		Volume json.RawMessage `json:"volume,omitempty"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(service["volumes"]))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&volumes) != nil || len(volumes) == 0 {
+		return false
+	}
+	for _, mount := range volumes {
+		if bind := mount.Bind; bind != nil {
+			if bind.CreateHostPath == nil {
+				bind.CreateHostPath = new(true)
+			} else if !*bind.CreateHostPath {
+				bind.CreateHostPath = nil
+			}
+		}
+	}
+	var err error
+	service["volumes"], err = json.Marshal(volumes)
+	if err != nil {
+		return false
+	}
+	encoded, err := json.Marshal(service)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]) == hash
 }
