@@ -18,6 +18,8 @@ import {
   runManagementActionKey,
 } from "@/composables/managementContextKeys";
 import { useManagementClient } from "@/composables/useManagementClient";
+import DestinationPolicyEditor from "@/components/editors/DestinationPolicyEditor.vue";
+import { destinationPolicyError, destinationPolicyForm, destinationPolicyPayload } from "@/lib/destinationPolicy";
 import DisabledHint from "@/components/DisabledHint.vue";
 import AccessibleSelect from "@/components/ui/AccessibleSelect.vue";
 import {
@@ -94,6 +96,7 @@ type TargetForm = {
   priorityGroup: number;
   weight: number;
   agentLoadBalancing: PublicRouteTargetLoadBalancing;
+  destinationPolicy: ReturnType<typeof destinationPolicyForm>;
   tlsSkipVerify: boolean;
   responseHeaderTimeoutMillis: number;
   upstreamRequestHeaders: UpstreamHeaderForm[];
@@ -395,6 +398,7 @@ function defaultTarget(index = routeForm.targets.length): TargetForm {
     priorityGroup: 0,
     weight: 100,
     agentLoadBalancing: PublicRouteTargetLoadBalancing.ROUND_ROBIN,
+    destinationPolicy: destinationPolicyForm(),
     tlsSkipVerify: false,
     responseHeaderTimeoutMillis: 60000,
     upstreamRequestHeaders: [],
@@ -511,6 +515,7 @@ function targetFormFromProto(
     weight: Number(target.weight || 100n),
     agentLoadBalancing:
       target.agentLoadBalancing || PublicRouteTargetLoadBalancing.ROUND_ROBIN,
+    destinationPolicy: destinationPolicyForm(target.destinationPolicy),
     tlsSkipVerify: target.tlsSkipVerify,
     responseHeaderTimeoutMillis: Number(
       target.upstreamResponseHeaderTimeoutMillis || 60000n,
@@ -754,6 +759,10 @@ function healthCheckPayload(check: HealthCheckForm) {
   };
 }
 
+function isDirectProxy(target: TargetForm): boolean {
+  return target.targetType === PublicRouteTargetType.PROXY && target.transport === PublicRouteTargetTransport.DIRECT;
+}
+
 function targetPayload(target: TargetForm, index: number) {
   const isStatic = target.targetType === PublicRouteTargetType.STATIC;
   return {
@@ -770,6 +779,7 @@ function targetPayload(target: TargetForm, index: number) {
     agentLoadBalancing: isStatic
       ? PublicRouteTargetLoadBalancing.ROUND_ROBIN
       : target.agentLoadBalancing,
+    destinationPolicy: isDirectProxy(target) ? destinationPolicyPayload(target.destinationPolicy) : undefined,
     tlsSkipVerify: !isStatic && target.tlsSkipVerify,
     upstreamResponseHeaderTimeoutMillis: BigInt(
       Math.max(1, target.responseHeaderTimeoutMillis || 60000),
@@ -816,6 +826,10 @@ function targetValidationReason(target: TargetForm): string {
   ) {
     const selectorError = validateSelectorRows(target.selectorLabels);
     if (selectorError) return selectorError;
+  }
+  if (isDirectProxy(target)) {
+    const policyError = destinationPolicyError(target.destinationPolicy);
+    if (policyError) return policyError;
   }
   if (target.weight < 1) return "Target weight must be at least 1.";
   if (target.responseHeaderTimeoutMillis < 1)
@@ -1521,6 +1535,12 @@ defineExpose({
                     </div>
                   </div>
                 </div>
+                <DestinationPolicyEditor
+                  v-if="isDirectProxy(target)"
+                  v-model="target.destinationPolicy"
+                  :destination="`Target ${index + 1}`"
+                  class="mq-sm-span-four"
+                />
                 <div
                   v-if="target.targetType === PublicRouteTargetType.PROXY"
                   class="layout-grid space-sm mq-sm-span-four"

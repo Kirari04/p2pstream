@@ -306,10 +306,10 @@ INSERT INTO public_access_providers (
     subject_header, user_header, email_header, groups_header, forwarded_headers_json,
     local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id,
     local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name,
-    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 `
 
 type CreatePublicAccessProviderParams struct {
@@ -337,6 +337,7 @@ type CreatePublicAccessProviderParams struct {
 	LocalAuthLoginClientMaxFailures   int64         `json:"local_auth_login_client_max_failures"`
 	LocalAuthLoginWindowMillis        int64         `json:"local_auth_login_window_millis"`
 	LocalAuthLoginBlockMillis         int64         `json:"local_auth_login_block_millis"`
+	DestinationPolicyJson             string        `json:"destination_policy_json"`
 }
 
 func (q *Queries) CreatePublicAccessProvider(ctx context.Context, arg CreatePublicAccessProviderParams) (PublicAccessProvider, error) {
@@ -365,6 +366,7 @@ func (q *Queries) CreatePublicAccessProvider(ctx context.Context, arg CreatePubl
 		arg.LocalAuthLoginClientMaxFailures,
 		arg.LocalAuthLoginWindowMillis,
 		arg.LocalAuthLoginBlockMillis,
+		arg.DestinationPolicyJson,
 	)
 	var i PublicAccessProvider
 	err := row.Scan(
@@ -395,6 +397,7 @@ func (q *Queries) CreatePublicAccessProvider(ctx context.Context, arg CreatePubl
 		&i.LocalAuthLoginClientMaxFailures,
 		&i.LocalAuthLoginWindowMillis,
 		&i.LocalAuthLoginBlockMillis,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }
@@ -883,9 +886,9 @@ INSERT INTO public_route_targets (
     health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
     health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
     health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-    static_response_body, static_response_body_mode, static_response_template_id
+    static_response_body, static_response_body_mode, static_response_template_id, destination_policy_json
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
           agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
@@ -893,7 +896,7 @@ RETURNING id, route_id, name, position, priority_group, weight, enabled, target_
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 `
 
 type CreatePublicRouteTargetParams struct {
@@ -926,6 +929,7 @@ type CreatePublicRouteTargetParams struct {
 	StaticResponseBody                  string        `json:"static_response_body"`
 	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
 	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
 }
 
 func (q *Queries) CreatePublicRouteTarget(ctx context.Context, arg CreatePublicRouteTargetParams) (PublicRouteTarget, error) {
@@ -959,6 +963,7 @@ func (q *Queries) CreatePublicRouteTarget(ctx context.Context, arg CreatePublicR
 		arg.StaticResponseBody,
 		arg.StaticResponseBodyMode,
 		arg.StaticResponseTemplateID,
+		arg.DestinationPolicyJson,
 	)
 	var i PublicRouteTarget
 	err := row.Scan(
@@ -994,6 +999,7 @@ func (q *Queries) CreatePublicRouteTarget(ctx context.Context, arg CreatePublicR
 		&i.StaticResponseTemplateID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }
@@ -2750,7 +2756,7 @@ func (q *Queries) GetPublicAccessPolicy(ctx context.Context, id int64) (PublicAc
 }
 
 const getPublicAccessProvider = `-- name: GetPublicAccessProvider :one
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 WHERE id = ?
 `
@@ -2786,6 +2792,7 @@ func (q *Queries) GetPublicAccessProvider(ctx context.Context, id int64) (Public
 		&i.LocalAuthLoginClientMaxFailures,
 		&i.LocalAuthLoginWindowMillis,
 		&i.LocalAuthLoginBlockMillis,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }
@@ -3102,7 +3109,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE id = ?
 `
@@ -3143,6 +3150,7 @@ func (q *Queries) GetPublicRouteTarget(ctx context.Context, id int64) (PublicRou
 		&i.StaticResponseTemplateID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }
@@ -5166,7 +5174,7 @@ func (q *Queries) ListPublicAccessPolicies(ctx context.Context) ([]PublicAccessP
 }
 
 const listPublicAccessProviders = `-- name: ListPublicAccessProviders :many
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 ORDER BY name ASC, id ASC
 `
@@ -5208,6 +5216,7 @@ func (q *Queries) ListPublicAccessProviders(ctx context.Context) ([]PublicAccess
 			&i.LocalAuthLoginClientMaxFailures,
 			&i.LocalAuthLoginWindowMillis,
 			&i.LocalAuthLoginBlockMillis,
+			&i.DestinationPolicyJson,
 		); err != nil {
 			return nil, err
 		}
@@ -5759,7 +5768,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 ORDER BY route_id ASC, priority_group ASC, position ASC, id ASC
 `
@@ -5806,6 +5815,7 @@ func (q *Queries) ListPublicRouteTargets(ctx context.Context) ([]PublicRouteTarg
 			&i.StaticResponseTemplateID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DestinationPolicyJson,
 		); err != nil {
 			return nil, err
 		}
@@ -5827,7 +5837,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE route_id = ?
 ORDER BY priority_group ASC, position ASC, id ASC
@@ -5875,6 +5885,7 @@ func (q *Queries) ListPublicRouteTargetsByRoute(ctx context.Context, routeID int
 			&i.StaticResponseTemplateID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DestinationPolicyJson,
 		); err != nil {
 			return nil, err
 		}
@@ -7911,9 +7922,9 @@ SET name = ?, provider_type = ?, enabled = ?, forward_auth_url = ?, timeout_mill
     subject_header = ?, user_header = ?, email_header = ?, groups_header = ?, forwarded_headers_json = ?,
     local_auth_mode = ?, local_auth_session_duration_millis = ?, local_auth_realm = ?, local_auth_login_template_id = ?,
     local_auth_allowed_hosts_json = ?, local_auth_cookie_same_site = ?, local_auth_cookie_domain = ?, local_auth_cookie_secure = ?, local_auth_cookie_name = ?,
-    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, updated_at = CURRENT_TIMESTAMP
+    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, destination_policy_json = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 `
 
 type UpdatePublicAccessProviderParams struct {
@@ -7941,6 +7952,7 @@ type UpdatePublicAccessProviderParams struct {
 	LocalAuthLoginClientMaxFailures   int64         `json:"local_auth_login_client_max_failures"`
 	LocalAuthLoginWindowMillis        int64         `json:"local_auth_login_window_millis"`
 	LocalAuthLoginBlockMillis         int64         `json:"local_auth_login_block_millis"`
+	DestinationPolicyJson             string        `json:"destination_policy_json"`
 	ID                                int64         `json:"id"`
 }
 
@@ -7970,6 +7982,7 @@ func (q *Queries) UpdatePublicAccessProvider(ctx context.Context, arg UpdatePubl
 		arg.LocalAuthLoginClientMaxFailures,
 		arg.LocalAuthLoginWindowMillis,
 		arg.LocalAuthLoginBlockMillis,
+		arg.DestinationPolicyJson,
 		arg.ID,
 	)
 	var i PublicAccessProvider
@@ -8001,6 +8014,7 @@ func (q *Queries) UpdatePublicAccessProvider(ctx context.Context, arg UpdatePubl
 		&i.LocalAuthLoginClientMaxFailures,
 		&i.LocalAuthLoginWindowMillis,
 		&i.LocalAuthLoginBlockMillis,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }
@@ -8599,7 +8613,7 @@ SET route_id = ?,
     static_status_code = ?,
     static_response_body = ?,
     static_response_body_mode = ?,
-    static_response_template_id = ?,
+    static_response_template_id = ?, destination_policy_json = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
@@ -8608,7 +8622,7 @@ RETURNING id, route_id, name, position, priority_group, weight, enabled, target_
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 `
 
 type UpdatePublicRouteTargetParams struct {
@@ -8641,6 +8655,7 @@ type UpdatePublicRouteTargetParams struct {
 	StaticResponseBody                  string        `json:"static_response_body"`
 	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
 	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
 	ID                                  int64         `json:"id"`
 }
 
@@ -8675,6 +8690,7 @@ func (q *Queries) UpdatePublicRouteTarget(ctx context.Context, arg UpdatePublicR
 		arg.StaticResponseBody,
 		arg.StaticResponseBodyMode,
 		arg.StaticResponseTemplateID,
+		arg.DestinationPolicyJson,
 		arg.ID,
 	)
 	var i PublicRouteTarget
@@ -8711,6 +8727,7 @@ func (q *Queries) UpdatePublicRouteTarget(ctx context.Context, arg UpdatePublicR
 		&i.StaticResponseTemplateID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DestinationPolicyJson,
 	)
 	return i, err
 }

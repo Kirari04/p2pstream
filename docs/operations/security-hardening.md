@@ -57,13 +57,31 @@ Use this before exposing management beyond a private network, after adding agent
 
 ## Destination and hostname trust
 
-Administrators can configure private, loopback, and public upstreams and
-forward-auth services. This is required for private service publishing; URL
-validation is not a server egress allowlist. Treat management credentials as
-authority to reach the server's network. Use network egress controls where that
-authority must be constrained, and keep agent destination allowlists narrow.
-DNS names can resolve to new addresses during normal rotation and failover;
-direct upstream connections do not pin an address observed during configuration.
+Direct proxy targets and forward-auth providers default to **Unrestricted**.
+This allows public, private, and loopback addresses and follows DNS changes.
+To limit a destination, edit its **Destination policy**.
+
+- **Public IP addresses only** excludes private, loopback, link-local, and other special-use addresses.
+- **Allow specific IPs and networks** accepts up to 256 IPv4 or IPv6 addresses or CIDR ranges, one per line. Saving sorts the prefixes and removes duplicates. For example, `10.20.5.7/16` allows the entire `10.20.0.0/16` network. Enter `10.20.5.7` to allow just that host. Single addresses appear as `/32` or `/128`.
+
+Both restrictions apply to each new connection, including direct health checks.
+The server bypasses environment proxies and tries permitted DNS answers while
+keeping the configured hostname for TLS verification. Existing connections can
+be reused within the same policy. Both restrictions block IPv6 addresses with
+a zone identifier such as `fe80::1%eth0`. IP prefixes cannot identify the
+network interface to authorize.
+
+If every address is blocked, diagnostics report `destination_policy_denied`.
+When DNS returns both allowed and blocked addresses and all attempts fail,
+the dialer can report the first error. A denial identifies a blocked address.
+Check the reachability of allowed addresses as well.
+
+Downgrading to database schema 21 removes saved destination policies.
+Reapplying the migration leaves those destinations unrestricted until you
+configure the policies again.
+
+Administrators can change these settings. Use network egress controls to
+constrain the server itself and keep agent destination allowlists narrow.
 
 The proxy removes incoming forwarding headers and regenerates them from the
 request and trusted connection context. `X-Forwarded-Host` still represents a

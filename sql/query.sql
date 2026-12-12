@@ -1145,7 +1145,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 ORDER BY route_id ASC, priority_group ASC, position ASC, id ASC;
 
@@ -1156,7 +1156,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE route_id = ?
 ORDER BY priority_group ASC, position ASC, id ASC;
@@ -1168,7 +1168,7 @@ SELECT id, route_id, name, position, priority_group, weight, enabled, target_typ
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE id = ?;
 
@@ -1180,9 +1180,9 @@ INSERT INTO public_route_targets (
     health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
     health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
     health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-    static_response_body, static_response_body_mode, static_response_template_id
+    static_response_body, static_response_body_mode, static_response_template_id, destination_policy_json
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
           agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
@@ -1190,7 +1190,7 @@ RETURNING id, route_id, name, position, priority_group, weight, enabled, target_
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at;
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json;
 
 -- name: UpdatePublicRouteTarget :one
 UPDATE public_route_targets
@@ -1222,7 +1222,7 @@ SET route_id = ?,
     static_status_code = ?,
     static_response_body = ?,
     static_response_body_mode = ?,
-    static_response_template_id = ?,
+    static_response_template_id = ?, destination_policy_json = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
@@ -1231,7 +1231,7 @@ RETURNING id, route_id, name, position, priority_group, weight, enabled, target_
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at;
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json;
 
 -- name: DeletePublicRouteTarget :exec
 DELETE FROM public_route_targets
@@ -1465,18 +1465,18 @@ INSERT INTO public_access_providers (
     subject_header, user_header, email_header, groups_header, forwarded_headers_json,
     local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id,
     local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name,
-    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis;
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json;
 
 -- name: ListPublicAccessProviders :many
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 ORDER BY name ASC, id ASC;
 
 -- name: GetPublicAccessProvider :one
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 WHERE id = ?;
 
@@ -1486,9 +1486,9 @@ SET name = ?, provider_type = ?, enabled = ?, forward_auth_url = ?, timeout_mill
     subject_header = ?, user_header = ?, email_header = ?, groups_header = ?, forwarded_headers_json = ?,
     local_auth_mode = ?, local_auth_session_duration_millis = ?, local_auth_realm = ?, local_auth_login_template_id = ?,
     local_auth_allowed_hosts_json = ?, local_auth_cookie_same_site = ?, local_auth_cookie_domain = ?, local_auth_cookie_secure = ?, local_auth_cookie_name = ?,
-    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, updated_at = CURRENT_TIMESTAMP
+    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, destination_policy_json = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis;
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json;
 
 -- name: AssignDefaultLocalAccessLoginTemplate :execrows
 UPDATE public_access_providers

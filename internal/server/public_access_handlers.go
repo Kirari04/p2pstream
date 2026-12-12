@@ -30,6 +30,10 @@ func (a *App) CreatePublicAccessProvider(
 	if err != nil {
 		return nil, err
 	}
+	params.DestinationPolicyJson, err = validateDestinationPolicy(req.Msg.DestinationPolicy, params.ProviderType == publicAccessProviderTypeForwardAuth, "")
+	if err != nil {
+		return nil, err
+	}
 	if params.ProviderType == publicAccessProviderTypeLocal && req.Msg.LocalAuthLoginTemplateId <= 0 {
 		if _, err := a.ensureDefaultPublicResponseTemplates(ctx); err != nil {
 			return nil, err
@@ -44,7 +48,8 @@ func (a *App) CreatePublicAccessProvider(
 	provider, err := a.DB.CreatePublicAccessProvider(ctx, db.CreatePublicAccessProviderParams{
 		Name: params.Name, ProviderType: params.ProviderType, Enabled: params.Enabled,
 		ForwardAuthUrl: params.ForwardAuthUrl, TimeoutMillis: params.TimeoutMillis,
-		TlsSkipVerify: params.TlsSkipVerify, SubjectHeader: params.SubjectHeader,
+		DestinationPolicyJson: params.DestinationPolicyJson,
+		TlsSkipVerify:         params.TlsSkipVerify, SubjectHeader: params.SubjectHeader,
 		UserHeader: params.UserHeader, EmailHeader: params.EmailHeader,
 		GroupsHeader: params.GroupsHeader, ForwardedHeadersJson: params.ForwardedHeadersJson,
 		LocalAuthMode: params.LocalAuthMode, LocalAuthSessionDurationMillis: params.LocalAuthSessionDurationMillis,
@@ -103,6 +108,10 @@ func (a *App) UpdatePublicAccessProvider(
 	}
 	if normalizePublicAccessProviderType(existing.ProviderType) != params.ProviderType {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("access provider type cannot be changed; create a new provider instead"))
+	}
+	params.DestinationPolicyJson, err = validateDestinationPolicy(req.Msg.DestinationPolicy, params.ProviderType == publicAccessProviderTypeForwardAuth, existing.DestinationPolicyJson)
+	if err != nil {
+		return nil, err
 	}
 	templateID := req.Msg.LocalAuthLoginTemplateId
 	if templateID <= 0 && existing.LocalAuthLoginTemplateID.Valid {

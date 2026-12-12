@@ -713,6 +713,7 @@ message PublicRouteTarget {
   PublicResponseBodyMode static_response_body_mode = 21;
   int64 static_response_template_id = 22;
   PublicRouteTargetHealth health = 23;
+  DirectDestinationPolicy destination_policy = 24;
 }
 
 message PublicListener {
@@ -843,6 +844,7 @@ message PublicAccessProvider {
   int64 local_auth_login_client_max_failures = 25;
   int64 local_auth_login_window_millis = 26;
   int64 local_auth_login_block_millis = 27;
+  DirectDestinationPolicy destination_policy = 28;
 }
 
 message PublicAccessUser {
@@ -1690,6 +1692,7 @@ message CreatePublicAccessProviderRequest {
   int64 local_auth_login_client_max_failures = 22;
   int64 local_auth_login_window_millis = 23;
   int64 local_auth_login_block_millis = 24;
+  DirectDestinationPolicy destination_policy = 25;
 }
 
 message CreatePublicAccessProviderResponse {
@@ -1724,6 +1727,7 @@ message UpdatePublicAccessProviderRequest {
   int64 local_auth_login_block_millis = 25;
   // Required to be true when updating a local authentication provider.
   bool local_auth_security_settings_present = 26;
+  DirectDestinationPolicy destination_policy = 27;
 }
 
 message UpdatePublicAccessProviderResponse {
@@ -3353,6 +3357,22 @@ message ReportAgentUpdateResponse {
   AgentUpdateDesiredAction desired_action = 2;
   int64 generation = 3;
   int64 retry_after_millis = 4;
+}
+
+// Applies only to direct proxy targets and forward-auth providers. Omit on
+// creation for unrestricted dialing. On update, omit to retain the policy or
+// send UNRESTRICTED to clear it.
+message DirectDestinationPolicy {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    MODE_UNRESTRICTED = 1;
+    MODE_PUBLIC_ONLY = 2;
+    MODE_ALLOWLIST = 3;
+  }
+  Mode mode = 1;
+  // ALLOWLIST requires 1–256 IPv4 or IPv6 addresses or CIDR ranges without
+  // zone identifiers. Readback returns sorted, unique, masked CIDR prefixes.
+  repeated string allowed_networks = 2;
 }
 
 service AgentManagementService {

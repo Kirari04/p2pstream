@@ -835,7 +835,7 @@ func copyPublicSiteMigrationRoute(ctx context.Context, tx *sql.Tx, sourceRouteID
 				health_check_healthy_threshold, health_check_unhealthy_threshold,
 				health_check_expected_status_min, health_check_expected_status_max,
 				static_status_code, static_response_body, static_response_body_mode,
-				static_response_template_id
+				static_response_template_id, destination_policy_json
 			)
 			SELECT ?, name, position, priority_group, weight, enabled, target_type, url,
 				transport, agent_selector_json, agent_load_balancing, tls_skip_verify,
@@ -845,7 +845,7 @@ func copyPublicSiteMigrationRoute(ctx context.Context, tx *sql.Tx, sourceRouteID
 				health_check_healthy_threshold, health_check_unhealthy_threshold,
 				health_check_expected_status_min, health_check_expected_status_max,
 				static_status_code, static_response_body, static_response_body_mode,
-				static_response_template_id
+				static_response_template_id, destination_policy_json
 			FROM public_route_targets WHERE id = ?
 			RETURNING id`, destinationRouteID, sourceTargetID).Scan(&destinationTargetID)
 		if err != nil {
