@@ -34,15 +34,17 @@ func (a *App) insertProxyRequestEventsWithRollupsAndCacheTouches(ctx context.Con
 	tuples := make(map[proxyRequestTupleRollupKey]db.UpsertProxyRequestTupleRollupMinuteParams)
 	statuses := make(map[proxyRequestStatusRollupKey]db.UpsertProxyRequestStatusRollupMinuteParams)
 	retries := make(map[proxyRetryRollupKey]db.UpsertProxyRetryRollupMinuteParams)
+	// Rollups below count every event; only the selected ones keep a row.
+	eventRows, samplePlan := a.proxyRequestEventRows(events)
 	var eventInserter *db.ProxyRequestEventInserter
-	if len(events) > 0 {
+	if len(eventRows) > 0 {
 		eventInserter, err = db.PrepareProxyRequestEventInserter(ctx, tx)
 		if err != nil {
 			return err
 		}
 	}
 	if eventInserter != nil {
-		if err := eventInserter.InsertBatch(ctx, events); err != nil {
+		if err := eventInserter.InsertBatch(ctx, eventRows); err != nil {
 			_ = eventInserter.Close()
 			return err
 		}
@@ -126,7 +128,11 @@ func (a *App) insertProxyRequestEventsWithRollupsAndCacheTouches(ctx context.Con
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.observabilityProblemSamples.apply(samplePlan)
+	return nil
 }
 
 type proxyRequestTupleRollupKey struct {

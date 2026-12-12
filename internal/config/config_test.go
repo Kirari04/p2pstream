@@ -230,6 +230,9 @@ func TestLoadManagementBindAndSecurityDefaults(t *testing.T) {
 	if cfg.ObservabilityMaxRows != 1_000_000 {
 		t.Fatalf("ObservabilityMaxRows = %d, want 1000000", cfg.ObservabilityMaxRows)
 	}
+	if cfg.ObservabilityRequestEvents != ObservabilityRequestEventsProblems {
+		t.Fatalf("ObservabilityRequestEvents = %q, want problems", cfg.ObservabilityRequestEvents)
+	}
 	if cfg.LoginThrottleMaxKeys != 50_000 {
 		t.Fatalf("LoginThrottleMaxKeys = %d, want 50000", cfg.LoginThrottleMaxKeys)
 	}
@@ -383,6 +386,38 @@ func TestLoadValidatesSecurityLimitBounds(t *testing.T) {
 
 		if _, err := Load(); err == nil {
 			t.Fatal("expected negative OBSERVABILITY_MAX_ROWS to fail")
+		}
+	})
+
+	t.Run("observability request events accepts all and normalizes spelling", func(t *testing.T) {
+		for value, want := range map[string]string{
+			"all":        ObservabilityRequestEventsAll,
+			" ALL ":      ObservabilityRequestEventsAll,
+			"Problems":   ObservabilityRequestEventsProblems,
+			"":           ObservabilityRequestEventsProblems,
+			"  problems": ObservabilityRequestEventsProblems,
+		} {
+			workDir := isolatedConfigTestDir(t)
+			t.Setenv("CONFIG_DIR", filepath.Join(workDir, "data"))
+			t.Setenv("OBSERVABILITY_REQUEST_EVENTS", value)
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() with %q error = %v", value, err)
+			}
+			if cfg.ObservabilityRequestEvents != want {
+				t.Fatalf("ObservabilityRequestEvents with %q = %q, want %q", value, cfg.ObservabilityRequestEvents, want)
+			}
+		}
+	})
+
+	t.Run("unknown observability request events rejected", func(t *testing.T) {
+		workDir := isolatedConfigTestDir(t)
+		t.Setenv("CONFIG_DIR", filepath.Join(workDir, "data"))
+		t.Setenv("OBSERVABILITY_REQUEST_EVENTS", "errors")
+
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OBSERVABILITY_REQUEST_EVENTS") {
+			t.Fatalf("Load() error = %v, want OBSERVABILITY_REQUEST_EVENTS rejection", err)
 		}
 	})
 
@@ -604,6 +639,7 @@ func isolatedConfigTestDir(t *testing.T) string {
 	unsetEnv(t, "BOOTSTRAP_AGENT_NAME")
 	unsetEnv(t, "BOOTSTRAP_AGENT_TOKEN")
 	unsetEnv(t, "OBSERVABILITY_MAX_ROWS")
+	unsetEnv(t, "OBSERVABILITY_REQUEST_EVENTS")
 	unsetEnv(t, "LOGIN_THROTTLE_MAX_KEYS")
 	return workDir
 }

@@ -25,6 +25,17 @@ const (
 	certsDirName     = "certs"
 )
 
+// Values of Config.ObservabilityRequestEvents, which selects the requests that
+// keep a stored event row. Load always yields one of them. A Config built in
+// code without the field keeps every row, as before the setting existed.
+const (
+	// ObservabilityRequestEventsProblems stores rows only for failed, errored,
+	// or retried requests. Rollups still count every request.
+	ObservabilityRequestEventsProblems = "problems"
+	// ObservabilityRequestEventsAll stores one row for every request.
+	ObservabilityRequestEventsAll = "all"
+)
+
 type Config struct {
 	ManagementPort                    string `env:"MANAGEMENT_PORT" envDefault:"8081"`
 	ManagementBindAddress             string `env:"MANAGEMENT_BIND_ADDRESS" envDefault:"0.0.0.0"`
@@ -67,6 +78,7 @@ type Config struct {
 	BootstrapAgentToken               string `env:"BOOTSTRAP_AGENT_TOKEN"`
 	ObservabilityRetentionDays        int    `env:"OBSERVABILITY_RETENTION_DAYS" envDefault:"30"`
 	ObservabilityMaxRows              int64  `env:"OBSERVABILITY_MAX_ROWS" envDefault:"1000000"`
+	ObservabilityRequestEvents        string `env:"OBSERVABILITY_REQUEST_EVENTS" envDefault:"problems"`
 	LoginThrottleMaxKeys              int    `env:"LOGIN_THROTTLE_MAX_KEYS" envDefault:"50000"`
 	TunnelMaxStreamWindowBytes        int64  `env:"TUNNEL_MAX_STREAM_WINDOW_BYTES" envDefault:"1073741824"`
 	ServerTunnelMaxConcurrentStreams  int64  `env:"SERVER_TUNNEL_MAX_CONCURRENT_STREAMS" envDefault:"0"`
@@ -171,6 +183,14 @@ func validateManagementTLSConfig(cfg *Config) error {
 	}
 	if cfg.ObservabilityMaxRows < 0 {
 		return errors.New("OBSERVABILITY_MAX_ROWS must be greater than or equal to 0")
+	}
+	cfg.ObservabilityRequestEvents = strings.ToLower(strings.TrimSpace(cfg.ObservabilityRequestEvents))
+	switch cfg.ObservabilityRequestEvents {
+	case "":
+		cfg.ObservabilityRequestEvents = ObservabilityRequestEventsProblems
+	case ObservabilityRequestEventsProblems, ObservabilityRequestEventsAll:
+	default:
+		return errors.New("OBSERVABILITY_REQUEST_EVENTS must be problems or all")
 	}
 	if cfg.LoginThrottleMaxKeys <= 0 {
 		return errors.New("LOGIN_THROTTLE_MAX_KEYS must be greater than 0")

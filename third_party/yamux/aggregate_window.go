@@ -29,12 +29,12 @@ type aggregateChunk struct {
 	buf         []byte
 }
 
-// aggregateSlab keeps the payload backing and its chunk descriptors alive.
-// Linking slabs avoids an independently growing slice of slab descriptors;
-// even repeated one-unit growth remains covered by per-unit accounting.
+// aggregateSlab keeps its chunk descriptors alive; each descriptor owns its
+// payload storage once it has carried data. Linking slabs avoids an
+// independently growing slice of slab descriptors; even repeated one-unit
+// growth remains covered by per-unit accounting.
 type aggregateSlab struct {
 	next   *aggregateSlab
-	data   []byte
 	chunks []aggregateChunk
 }
 
@@ -58,9 +58,17 @@ func aggregateDataCharge(length uint32) uint32 {
 const aggregateSendSlots = 8
 const AggregateSendMemory uint64 = aggregateSendSlots * (40*1024 + 1024)
 
+// Full-size frame backings are reused by bulk senders. A frame is taken only
+// while its send slot is held and returned before that slot is released, so
+// in-flight plus retained backings never exceed aggregateSendSlots and stay
+// inside AggregateSendMemory. Small sends keep exact, unretained allocations.
+const aggregateSendFrameCapacity = headerSize + int(AggregateMaxDataFrameSize)
+const aggregateSendFrameReuseThreshold = int(AggregateMaxDataFrameSize) / 4
+
 type aggregateWindow struct {
 	sendOwnedMu sync.RWMutex // enqueue versus joined shutdown cleanup
 	sendSlots   chan struct{}
+	sendFrames  chan []byte // idle full-size frame backings; at most one per slot
 
 	// qualification is a zero-size type in ordinary builds. Tagged diagnostic
 	// builds use it for bounded per-session sender counters.
@@ -183,6 +191,7 @@ func newAggregateWindow(config *Config) *aggregateWindow {
 	a := &aggregateWindow{
 		protocolMax: config.MaxSessionWindowSize,
 		sendSlots:   make(chan struct{}, aggregateSendSlots),
+		sendFrames:  make(chan []byte, aggregateSendSlots),
 		sendWindow:  config.InitialSessionWindowSize,
 		sendLimit:   config.InitialSessionWindowSize,
 		sendNotify:  make(chan struct{}),
@@ -200,13 +209,11 @@ func makeAggregateSlab(delta uint32) *aggregateSlab {
 	if units == 0 {
 		return nil
 	}
-	slab := &aggregateSlab{
-		data:   make([]byte, int(units)*int(AggregateWindowUnitSize)),
-		chunks: make([]aggregateChunk, units),
-	}
+	// Payload storage is attached on a chunk's first borrow. The free list is
+	// last-in first-out, so a session holds storage for the most it has ever
+	// buffered at once rather than for its whole advertised window.
+	slab := &aggregateSlab{chunks: make([]aggregateChunk, units)}
 	for i := range slab.chunks {
-		start := i * int(AggregateWindowUnitSize)
-		slab.chunks[i].buf = slab.data[start : start+int(AggregateWindowUnitSize)]
 		if i+1 < len(slab.chunks) {
 			slab.chunks[i].next = &slab.chunks[i+1]
 		}
@@ -214,9 +221,9 @@ func makeAggregateSlab(delta uint32) *aggregateSlab {
 	return slab
 }
 
-// attachSlabLocked performs only O(1) pointer/counter updates. Allocation,
-// zeroing, buffer slicing, and chunk-chain construction happen before taking
-// the shared aggregate ledger lock.
+// attachSlabLocked performs only O(1) pointer/counter updates. Descriptor
+// allocation and chunk-chain construction happen before taking the shared
+// aggregate ledger lock.
 func (a *aggregateWindow) attachSlabLocked(slab *aggregateSlab) {
 	if slab == nil {
 		return
@@ -413,15 +420,19 @@ func (s *Session) borrowAggregateChunks(charge uint32) (head, tail *aggregateChu
 	units = charge / AggregateWindowUnitSize
 	a := s.aggregate
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.poolClosed || units > a.freeUnits {
+		a.mu.Unlock()
 		return nil, nil, 0, fmt.Errorf("yamux: aggregate chunk pool exhausted")
 	}
+	unbacked := 0
 	for i := uint32(0); i < units; i++ {
 		chunk := a.free
 		a.free = chunk.next
 		chunk.next = nil
 		chunk.read, chunk.write = 0, 0
+		if chunk.buf == nil {
+			unbacked++
+		}
 		if tail == nil {
 			head = chunk
 		} else {
@@ -430,7 +441,28 @@ func (s *Session) borrowAggregateChunks(charge uint32) (head, tail *aggregateChu
 		tail = chunk
 	}
 	a.freeUnits -= units
+	a.mu.Unlock()
+	if unbacked != 0 {
+		backAggregateChunks(head, unbacked)
+	}
 	return head, tail, units, nil
+}
+
+// backAggregateChunks attaches payload storage to borrowed chunks that have
+// never carried data. The borrower owns the chain exclusively, so this runs
+// outside the shared ledger lock. One allocation serves every unbacked chunk
+// of the borrow; it is a whole number of units and at most one DATA frame, so
+// it stays inside the per-unit reservation of AggregateReceiveWindowMemory.
+// Storage stays with its chunk until the session pool is closed.
+func backAggregateChunks(head *aggregateChunk, unbacked int) {
+	unit := int(AggregateWindowUnitSize)
+	backing := make([]byte, unbacked*unit)
+	for chunk := head; chunk != nil; chunk = chunk.next {
+		if chunk.buf == nil {
+			chunk.buf = backing[:unit:unit]
+			backing = backing[unit:]
+		}
+	}
 }
 
 // consumed is true only for chunks drained by Read. It is distinct from
