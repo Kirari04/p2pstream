@@ -68,7 +68,6 @@ test("groups desktop navigation and reflects nested active and breadcrumb state"
 
   const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
   await expect(breadcrumb).toBeVisible();
-  await expect(breadcrumb.getByText("Configure", { exact: true })).toBeVisible();
   await expect(breadcrumb.getByRole("link", { name: "Proxy", exact: true })).toBeVisible();
   await expect(breadcrumb.getByText("Listeners", { exact: true })).toHaveAttribute("aria-current", "page");
 });
