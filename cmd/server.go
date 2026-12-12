@@ -86,11 +86,6 @@ var serverCmd = &cobra.Command{
 			// available and panic when a management request calls it.
 			app.TrustedAgentUpdates = updateCatalog
 			app.AgentUpdateBootstrap = updateCatalog
-			primeCtx, cancelPrime := context.WithTimeout(context.Background(), time.Duration(cfg.AgentUpdateHTTPTimeoutMillis)*time.Millisecond)
-			if err := primeAgentUpdateCatalog(primeCtx, updateCatalog); err != nil {
-				log.Warn().Err(err).Msg("Trusted agent update catalog is temporarily unavailable; campaign creation remains fail-closed")
-			}
-			cancelPrime()
 		}
 		defer app.CloseAgentTransports()
 		defer func() {
@@ -105,6 +100,9 @@ var serverCmd = &cobra.Command{
 		// Setup Management Server
 		mgmtMux := http.NewServeMux()
 		app.RegisterManagementRoutes(mgmtMux)
+		if err := app.InitUpdateGate(ctx); err != nil {
+			log.Fatal().Err(err).Msg("Cannot inspect update state")
+		}
 		mgmtHandler := app.ManagementClientIdentityMiddleware(server.ManagementClientCertificateMiddleware(mgmtMux))
 
 		mgmtTLSConfig, managementTLS, err := server.NewManagementTLSConfig(cfg)
@@ -129,25 +127,36 @@ var serverCmd = &cobra.Command{
 		mgmtAddr := managementListenAddress(cfg)
 		mgmtSrv := &http.Server{
 			Addr:      mgmtAddr,
-			Handler:   mgmtHandler,
+			Handler:   app.UpdateGate(mgmtHandler),
 			Protocols: p,
 			TLSConfig: mgmtTLSConfig,
 		}
 		server.ConfigureManagementHTTPServer(mgmtSrv)
 
-		app.StartAdaptiveTunnelCapacity(ctx)
-		app.StartAgentUpdateMaintenance(ctx)
-		app.StartObservabilityMaintenance(ctx)
-		app.StartPublicGeoMaintenance(ctx)
+		app.AfterUpdateGate(ctx, func() {
+			if updateCatalog != nil {
+				go func() {
+					primeCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.AgentUpdateHTTPTimeoutMillis)*time.Millisecond)
+					defer cancel()
+					if err := primeAgentUpdateCatalog(primeCtx, updateCatalog); err != nil && ctx.Err() == nil {
+						log.Warn().Err(err).Msg("Trusted agent update catalog unavailable until refresh")
+					}
+				}()
+			}
+			app.StartAdaptiveTunnelCapacity(ctx)
+			app.StartAgentUpdateMaintenance(ctx)
+			app.StartObservabilityMaintenance(ctx)
+			app.StartPublicGeoMaintenance(ctx)
 
-		if app.PublicACME != nil {
-			app.PublicACME.Start(ctx)
-		}
+			if app.PublicACME != nil {
+				app.PublicACME.Start(ctx)
+			}
 
+			app.StartDashboardCache(ctx)
+		})
 		if _, err := app.StartProxyListener(context.Background()); err != nil {
 			log.Error().Err(err).Msg("Proxy server failed to start")
 		}
-		app.StartDashboardCache(ctx)
 
 		// Start Management Listener
 		go func() {

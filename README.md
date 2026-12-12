@@ -31,7 +31,7 @@ The script creates `compose.yaml` and `.env` in `./p2pstream`, starts the server
 
 To open management to agents and remote operators, use your own domain, change ports, or set up the two files by hand, see the [Docker Compose quickstart](https://kirari04.github.io/p2pstream/getting-started/quickstart).
 
-The server publishes ports `80` and `443` for public traffic and `8081` for the management UI, API, and agent connections. State lives in the `p2pstream-data` volume.
+The server publishes ports `80` and `443` for public traffic and `8081` for the management UI, API, and agent connections. Compose includes a [server updater](https://kirari04.github.io/p2pstream/operations/server-updates) with host-level Docker access and automatic installation disabled by default.
 
 ## Documentation
 

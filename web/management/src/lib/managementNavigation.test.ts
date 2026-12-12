@@ -34,7 +34,7 @@ describe("managementNavigation", () => {
       "/policies/waf/geoip",
       "/policies/waf/trusted-proxies",
     ]);
-    expect(MANAGEMENT_NAVIGATION[2]?.items.map((item) => item.label)).toEqual(["Environments", "API Tokens", "Management TLS"]);
+    expect(MANAGEMENT_NAVIGATION[2]?.items.map((item) => item.label)).toEqual(["Environments", "API Tokens", "Management TLS", "Server updates"]);
   });
 
   test("normalizes route paths and hash-history hrefs", () => {

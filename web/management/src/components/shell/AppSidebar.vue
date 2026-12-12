@@ -3,6 +3,7 @@ import { computed, h, ref, type Component } from "vue";
 import { NDropdown, type DropdownOption } from "naive-ui";
 import {
   Activity as ActivityIcon,
+  Download as DownloadIcon,
   Bot as AgentIcon,
   ChevronsUpDown as AccountIcon,
   FileCode2 as TemplateIcon,
@@ -60,6 +61,7 @@ const icons: Record<string, Component> = {
   environments: EnvironmentIcon,
   "api-tokens": TokenIcon,
   "management-tls": TlsIcon,
+  "server-updates": DownloadIcon,
 };
 
 function itemIcon(item: ManagementNavigationItem): Component {

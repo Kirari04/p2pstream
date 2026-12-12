@@ -122,6 +122,9 @@ func (m *publicRouteTargetHealthMonitor) reconcile(app *App, snap *publicProxySn
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.app = app
+	if app != nil && app.updateHeld.Load() {
+		active = false
+	}
 	if snap == nil {
 		m.app = nil
 		for id, state := range m.states {

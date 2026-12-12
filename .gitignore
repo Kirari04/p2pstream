@@ -15,3 +15,6 @@ SECURITY_AUDIT.md
 SECURITY_CONTEXT.md
 AGENTS.md
 .local-dev/
+
+/.server-updates/
+/compose.override.yaml

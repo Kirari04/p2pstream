@@ -32,6 +32,8 @@ RUN go mod download
 COPY . .
 RUN go build -trimpath -ldflags "-s -w -X p2pstream/internal/buildinfo.Version=${VERSION} -X p2pstream/internal/buildinfo.Commit=${COMMIT} -X p2pstream/internal/buildinfo.Repository=${SOURCE_REPOSITORY} -X p2pstream/internal/buildinfo.Channel=${RELEASE_CHANNEL}" -o /out/p2pstream main.go
 
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/p2pstream-server-updater ./cmd/server-updater
+
 FROM scratch AS binary
 COPY --from=backend /out/p2pstream /p2pstream
 
@@ -87,11 +89,14 @@ CMD ["/smoke-upstream"]
 FROM test-base AS legal
 RUN make legal-notices
 
+FROM docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker-cli
+
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 WORKDIR /app
 ARG VERSION
 ARG COMMIT
 ARG SOURCE_REPOSITORY
+LABEL io.p2pstream.updater.schema="2"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.source="https://github.com/${SOURCE_REPOSITORY}" \
       org.opencontainers.image.revision="${COMMIT}" \
@@ -108,6 +113,11 @@ RUN groupadd --system p2pstream \
     && mkdir -p /data \
     && chown -R p2pstream:p2pstream /app /data \
     && setcap 'cap_net_bind_service=+ep' /app/p2pstream
+
+# Only the updater service runs as root. The web server cannot execute these tools.
+COPY --from=backend --chmod=0700 /out/p2pstream-server-updater /app/p2pstream-server-updater
+COPY --from=docker-cli --chmod=0700 /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli --chmod=0700 /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 
 USER p2pstream:p2pstream
 

@@ -18,7 +18,7 @@ fail() {
         printf '%s\n' 'Inspect: docker logs p2pstream' 'Inspect: docker inspect p2pstream' >&2
         if [ "$resource_conflict" = no ]; then
             printf '%s\n' 'After resolving the error, run from that directory:' \
-                '  docker compose pull p2pstream && docker compose up -d p2pstream' >&2
+                '  docker compose pull && docker compose up -d' >&2
         else
             printf '%s\n' 'Do not start these Compose files against another installation. Existing data was not removed.' >&2
         fi
@@ -103,7 +103,7 @@ check_fresh_inventory() {
 compose() (
     # Shell environment wins over --env-file interpolation. Clear every variable
     # used by the embedded manifest and Compose settings that could redirect it.
-    unset P2PSTREAM_IMAGE P2PSTREAM_HTTP_PORT P2PSTREAM_HTTPS_PORT \
+    unset P2PSTREAM_IMAGE P2PSTREAM_UPDATER_REPLICAS P2PSTREAM_DOCKER_SOCKET P2PSTREAM_HTTP_PORT P2PSTREAM_HTTPS_PORT \
         P2PSTREAM_MANAGEMENT_PORT P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS \
         MANAGEMENT_BIND_ADDRESS MANAGEMENT_UI_DISABLED MANAGEMENT_PUBLIC_URL \
         MANAGEMENT_TLS_EXTRA_HOSTS \
@@ -155,10 +155,44 @@ services:
       - "${P2PSTREAM_HTTP_PORT:-80}:80"
       - "${P2PSTREAM_HTTPS_PORT:-443}:443"
       - "${P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS:-}:${P2PSTREAM_MANAGEMENT_PORT:-8081}:8081"
+    group_add: ["65532"]
     volumes:
       - p2pstream-data:/data
+      - updater-control:/run/p2pstream-updates:ro
+
+  # Docker access is host-equivalent. Only this service controls deployments.
+  server-updater:
+    scale: ${P2PSTREAM_UPDATER_REPLICAS:-1}
+    image: "${P2PSTREAM_IMAGE:-ghcr.io/kirari04/p2pstream:latest}"
+    command: ["/app/p2pstream-server-updater", "serve"]
+    user: "0:65532"
+    working_dir: /deployment
+    restart: unless-stopped
+    depends_on:
+      - p2pstream
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /data:rw,nosuid,nodev,noexec
+    environment:
+      COMPOSE_PROJECT_NAME: "${COMPOSE_PROJECT_NAME}"
+      DOCKER_CONFIG: /tmp/docker
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: "${P2PSTREAM_DOCKER_SOCKET:-/var/run/docker.sock}"
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - .:/deployment
+      - updater-control:/run/p2pstream-updates
 
 volumes:
+  updater-control:
   p2pstream-data:
     name: p2pstream-data
 P2PSTREAM_COMPOSE
@@ -211,6 +245,10 @@ main() {
     docker compose version >/dev/null 2>&1 || fail 'Docker Compose is required.'
     endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || fail 'Cannot inspect the Docker context.'
     case "$endpoint" in unix://*) ;; *) fail 'Setup requires a local Docker daemon using a Unix socket.' ;; esac
+    socket=${endpoint#unix://}
+    case "$socket" in /*) ;; *) fail 'Docker socket must use an absolute path.' ;; esac
+    case "$socket" in *[!a-zA-Z0-9_./-]*) fail 'Unsupported Docker socket path.' ;; esac
+    printf '%s\n' 'The server-updater service will have host-level Docker access. Automatic installations start disabled.'
     check_fresh_inventory
     [ -n "$host" ] || find_host
     project_id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || fail 'Cannot generate a Compose project name.'
@@ -224,6 +262,9 @@ main() {
     management_url=https://$host:$management_port
     {
         printf 'COMPOSE_PROJECT_NAME=%s\n' "$project"
+        if [ "$socket" != /var/run/docker.sock ]; then
+            printf 'P2PSTREAM_DOCKER_SOCKET=%s\n' "$socket"
+        fi
         printf 'P2PSTREAM_IMAGE=ghcr.io/kirari04/p2pstream:%s\n' "$tag"
         printf 'P2PSTREAM_HTTP_PORT=%s\n' "$http_port"
         printf 'P2PSTREAM_HTTPS_PORT=%s\n' "$https_port"

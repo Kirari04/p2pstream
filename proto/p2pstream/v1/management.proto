@@ -3398,6 +3398,7 @@ message DirectDestinationPolicy {
 }
 
 service AgentManagementService {
+  rpc ServerUpdates(ServerUpdatesRequest) returns (ServerUpdatesResponse) {}
   rpc ReportStats(AgentStatsRequest) returns (AgentStatsResponse) {}
   rpc GetManagementTlsRotation(GetManagementTlsRotationRequest) returns (GetManagementTlsRotationResponse) {}
   rpc StageManagementTlsRotation(StageManagementTlsRotationRequest) returns (StageManagementTlsRotationResponse) {}
@@ -3512,4 +3513,83 @@ service AgentManagementService {
   rpc DeletePublicRetryRule(DeletePublicRetryRuleRequest) returns (DeletePublicRetryRuleResponse) {}
   rpc UpdatePublicCacheSettings(UpdatePublicCacheSettingsRequest) returns (UpdatePublicCacheSettingsResponse) {}
   rpc PurgePublicCache(PurgePublicCacheRequest) returns (PurgePublicCacheResponse) {}
+}
+
+message ServerUpdateWindow {
+  repeated uint32 days = 1; // Sunday = 0, anchored to the start day.
+  string start = 2;
+  string end = 3;
+}
+
+message ServerUpdatePolicy {
+  bool enabled = 1;
+  string channel = 2;
+  string scope = 3;
+  uint32 minimum_age_hours = 4;
+  string timezone = 5;
+  repeated ServerUpdateWindow windows = 6;
+  bool download_ahead = 7;
+  uint32 retain = 8;
+  uint32 timeout_seconds = 9;
+  string pin = 10;
+  string paused_until = 11;
+  string health_host = 12;
+}
+
+message ServerUpdateEvent {
+  string version = 1;
+  string time = 2;
+  string result = 3;
+  string detail = 4;
+  uint32 seconds = 5;
+}
+
+message ServerUpdatesRequest {
+  string action = 1;
+  ServerUpdatePolicy policy = 2;
+  string target = 3;
+  string revision = 4;
+  uint32 failure_page = 5;
+  uint32 cleanup_page = 6;
+}
+
+message ServerUpdateFailure {
+  string version = 1;
+  string reason = 2;
+  string time = 3;
+  uint32 attempts = 4;
+}
+
+message ServerUpdatesResponse {
+  ServerUpdatePolicy policy = 1;
+  string current = 2;
+  string available = 3;
+  string status = 4;
+  string checked = 5;
+  string next_window = 6;
+  bool busy = 7;
+  repeated ServerUpdateEvent history = 8;
+  repeated ServerUpdateEvent backups = 9;
+  string revision = 10;
+  string quarantined = 11;
+  string updater_version = 12;
+  string updater_warning = 13;
+  string active_image = 14;
+  string disk = 15;
+  string health = 16;
+  string retry_at = 17;
+  string last_error = 18;
+  bool managed = 19;
+  string active_volume = 20;
+  repeated ServerUpdateFailure failures = 21;
+  repeated string pending_cleanup = 22;
+  bool repair_required = 23;
+  uint32 failure_page = 24;
+  uint32 failure_pages = 25;
+  uint32 cleanup_page = 26;
+  uint32 cleanup_pages = 27;
+  uint32 managed_images = 28;
+  uint64 managed_image_bytes = 29;
+  uint32 pending_images = 30;
+  bool recovery_required = 31;
 }

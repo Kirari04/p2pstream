@@ -2,6 +2,8 @@
 
 Docker Compose is the recommended p2pstream server deployment path.
 
+Compose also starts the [server updater](../operations/server-updates). **The updater has host-level Docker access** through the Docker socket. The proxy has no Docker socket. Automatic installation starts disabled. For a server-only deployment, use the two-file setup and set `P2PSTREAM_UPDATER_REPLICAS=0` in `.env` before startup.
+
 ## Exact Fields And Defaults
 
 Released images are published at:

@@ -1,0 +1,113 @@
+package server
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"p2pstream/internal/db"
+)
+
+func TestManagementTLSIdentity(t *testing.T) {
+	cfg := managementTLSTestConfig(t)
+	dir := filepath.Join(cfg.CertsDir, managementCertDirName)
+	identity := func() string {
+		t.Helper()
+		id, err := ManagementTLSIdentity(cfg.ConfigDir)
+		if err != nil || len(id) != 64 {
+			t.Fatal("management trust unavailable", err)
+		}
+		return id
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted missing CA")
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("verification generated credentials")
+	}
+	if _, _, err := NewManagementTLSConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	first := identity()
+	for _, name := range []string{managementCAKeyFileName, managementKeyFileName, managementCACertFileName, managementCertFileName} {
+		path := filepath.Join(dir, name)
+		if err := os.Rename(path, path+".lost"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+			t.Fatal("accepted missing", name)
+		}
+		if err := os.Rename(path+".lost", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A renewed leaf should still match, a different CA must not.
+	cfg.ManagementPublicURL = "https://new.example.org"
+	if _, _, err := NewManagementTLSConfig(cfg); err != nil || identity() != first {
+		t.Fatal("leaf renewal changed trust", err)
+	}
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewManagementTLSConfig(cfg); err != nil || identity() == first {
+		t.Fatal("replacement CA not detected", err)
+	}
+	if err := os.Rename(filepath.Join(dir+".old", managementCAKeyFileName), filepath.Join(dir, managementCAKeyFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted mismatched CA key")
+	}
+}
+
+func TestManagementTLSIdentityFollowsRotation(t *testing.T) {
+	cfg := managementTLSTestConfig(t)
+	database, err := db.Open(filepath.Join(t.TempDir(), "rotation.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	config, enabled, err := NewManagementTLSConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := NewManagementTLSRuntime(cfg, database, config, enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := ManagementTLSIdentity(cfg.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.generateAndStage(); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := ManagementTLSIdentity(cfg.ConfigDir); err != nil || staged != original {
+		t.Fatal("staging changed active trust", err)
+	}
+	broken := runtime.state
+	broken.ActiveCAPEM = broken.StagedTargetCAPEM
+	payload, err := json.Marshal(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runtime.stateFile, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted a persisted CA that does not verify the original certificate")
+	}
+	if err := runtime.activate(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := ManagementTLSIdentity(cfg.ConfigDir); err != nil || active == original {
+		t.Fatal("rotation not detected", err)
+	}
+	if err := os.Remove(runtime.state.ActiveKeyFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted missing rotated key")
+	}
+}
