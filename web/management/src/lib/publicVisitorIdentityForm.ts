@@ -138,7 +138,13 @@ export function trustedProxyCidrsFromText(value: string): string[] {
 }
 
 export function isValidIpOrCidr(value: string): boolean {
-  return isValidIpv4(value) || isValidIpv6(value) || isValidCidr(value);
+  if (!value.includes("/")) return isValidIpv4(value) || isValidIpv6(value);
+  if (!isValidCidr(value)) return false;
+  const [address, bits] = value.split("/");
+  if (!address.includes(":") || Number(bits) >= 96) return true;
+  // A mapped IPv4 address can only be unwrapped inside ::ffff:0:0/96.
+  const ipv6 = parseIpv6Value(address);
+  return ipv6 !== null && (ipv6 >> 32n) !== 0xffffn;
 }
 
 export function isValidCidr(value: string): boolean {

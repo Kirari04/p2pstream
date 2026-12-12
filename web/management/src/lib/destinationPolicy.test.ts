@@ -33,6 +33,15 @@ describe("destination policy editors", () => {
     expect(destinationPolicyError(form)).toContain("256");
   });
 
+  test("require at least 96 prefix bits only for IPv4-mapped IPv6 networks", () => {
+    for (const networks of ["::ffff:192.0.2.1/90", "0:0:0:0:0:ffff:c000:201/95"]) {
+      expect(destinationPolicyError({ mode: Mode.ALLOWLIST, networks })).toBeTruthy();
+    }
+    for (const networks of ["::ffff:192.0.2.1/96", "::ffff:c000:201/120", "::ffff:192.0.2.1", "fd00::/8", "10.0.0.0/8"]) {
+      expect(destinationPolicyError({ mode: Mode.ALLOWLIST, networks })).toBe("");
+    }
+  });
+
   test("reject empty lists, hostnames, scoped IPv6 and invalid networks", () => {
     for (const networks of ["  \n", "localhost", "10.0.0.1/33", "::1\nfd00::/129", "fe80::1%eth0"]) {
       expect(destinationPolicyError({ mode: Mode.ALLOWLIST, networks })).toBeTruthy();
