@@ -264,8 +264,9 @@ type App struct {
 	publicGeoMaintenanceCancel  context.CancelFunc
 	publicGeoMaintenanceWG      sync.WaitGroup
 
-	observabilityMu          sync.Mutex
-	observabilityLastCleanup time.Time
+	observabilityMu             sync.Mutex
+	observabilityLastCleanup    time.Time
+	observabilityProblemSamples observabilityProblemSampleLimiter
 
 	agentTunnelBeforeFinalAuth            func(db.Agent)
 	agentDisconnectAfterHubRemoval        func(*AgentConn, bool)
