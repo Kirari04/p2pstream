@@ -531,6 +531,11 @@ watch(() => route.fullPath, async () => {
           <h1>Setup Admin</h1>
           <p>Create the first administrator for this p2pstream instance.</p>
           <NForm :model="setupForm" @submit.prevent="submitSetup">
+            <NFormItem path="token">
+              <template #label><label for="setup-token">Setup token</label></template>
+              <NInput v-model:value="setupForm.token" type="password" :input-props="{ id: 'setup-token', autocomplete: 'off' }" placeholder="Paste the server’s setup token" />
+            </NFormItem>
+            <p>Use the configured setup token or read <code>setup-token</code> in the server configuration directory. Direct loopback setup can omit an unconfigured token.</p>
             <NFormItem path="username">
               <template #label><label for="setup-username">Username</label></template>
               <NInput v-model:value="setupForm.username" :input-props="{ id: 'setup-username', autocomplete: 'username' }" placeholder="Choose an administrator name" />

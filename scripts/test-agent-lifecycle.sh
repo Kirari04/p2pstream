@@ -153,6 +153,7 @@ setup_fixture() {
     'while (($#)); do' \
     '  case "$1" in' \
     '    -d) make_dir=true; shift ;;' \
+    '    -T) shift ;;' \
     '    -m) mode="$2"; shift 2 ;;' \
     '    -o|-g) shift 2 ;;' \
     '    *) args+=("$1"); shift ;;' \

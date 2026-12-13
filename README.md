@@ -27,7 +27,9 @@ You need Linux amd64/arm64 with Docker Engine, the Compose plugin, and curl.
 curl -fsSL https://raw.githubusercontent.com/Kirari04/p2pstream/main/scripts/setup-server.sh | sh
 ```
 
-The script creates `compose.yaml` and `.env` in `./p2pstream`, starts the server, and prints the local management URL. Management listens on loopback at first: open `https://localhost:8081` on the server or through SSH port forwarding, and create the first admin user within 5 minutes of server start.
+The script creates `compose.yaml` and `.env` in `./p2pstream`, starts the server, and prints the local management URL. Management listens on loopback at first: open `https://localhost:8081` on the server or through SSH port forwarding, and create the first admin user within 5 minutes of server start. Use your configured `MANAGEMENT_SETUP_TOKEN` or run `docker compose exec p2pstream cat /data/setup-token` from the Compose directory and paste the generated token into the setup form. Restarting before setup replaces a generated token.
+
+**Backups and upgrades.** Stop the server and back up the database before upgrading. The first start encrypts stored outbound credentials and WAF secrets. Back up `p2pstream.db.key` separately and restrict access to it. A custom SQLite path uses the same filename with `.key` appended. Restoring an encrypted database requires its matching key. Keep pre-upgrade backups private and restore a pre-upgrade backup for rollback. Password recovery revokes all management API tokens on the instance.
 
 To open management to agents and remote operators, use your own domain, change ports, or set up the two files by hand, see the [Docker Compose quickstart](https://kirari04.github.io/p2pstream/getting-started/quickstart).
 

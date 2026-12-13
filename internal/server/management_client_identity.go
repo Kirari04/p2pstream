@@ -66,5 +66,5 @@ func managementLoginClientKey(ctxIdentity ClientIdentity, hasIdentity bool, peer
 	if ctxIdentity.Unknown || !ctxIdentity.Resolved.IsValid() {
 		return "", fmt.Errorf("management client identity is unavailable")
 	}
-	return ctxIdentity.Resolved.String(), nil
+	return loginThrottlePeer(ctxIdentity.Resolved.String()), nil
 }

@@ -42,6 +42,8 @@ func applySQLitePragmas(values url.Values) {
 	// deferred transaction can otherwise lose a read-to-write upgrade with
 	// SQLITE_BUSY without honoring the busy timeout.
 	values.Set("_txlock", "immediate")
+	values.Set("_secure_delete", "on")
+	values.Set("_loc", "UTC")
 	values.Set("_fk", "1")
 	values.Set("cache", "private")
 }

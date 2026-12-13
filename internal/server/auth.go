@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -133,6 +134,9 @@ func (s *authService) setupAdmin(
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("database is required for setup"))
 	}
 
+	if !a.setupAuthorized(req.Peer().Addr, req.Header(), req.Msg.SetupToken) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("enter a valid server setup token"))
+	}
 	a.setupMu.Lock()
 	defer a.setupMu.Unlock()
 
@@ -179,6 +183,9 @@ func (s *authService) setupAdmin(
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
+	if a.setupTokenPath != "" {
+		_ = os.Remove(a.setupTokenPath)
+	}
 	return connect.NewResponse(&p2pstreamv1.SetupAdminResponse{
 		User: &p2pstreamv1.User{
 			Id:       user.ID,
@@ -224,6 +231,7 @@ func (s *authService) login(
 	user, err := s.db.GetUserByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			_ = authutil.ComparePasswordHash(publicAccessDummyPasswordHash, req.Msg.Password)
 			reservation.recordFailure(time.Now())
 			return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid username or password"))
 		}
@@ -239,7 +247,7 @@ func (s *authService) login(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	expiresAt := time.Now().Add(sessionDuration)
+	expiresAt := time.Now().UTC().Add(sessionDuration)
 	if _, err := s.db.CreateSession(ctx, db.CreateSessionParams{
 		UserID:    user.ID,
 		TokenHash: tokenHash,
@@ -268,6 +276,9 @@ func (s *authService) logout(
 	user, err := s.requireUser(ctx, req.Header())
 	if err != nil {
 		return nil, err
+	}
+	if user.IsAccessToken {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("logout requires a browser session"))
 	}
 	if err := s.db.RevokeSessionByTokenHash(ctx, user.TokenHash); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -389,6 +400,9 @@ func (s *authService) requireUser(ctx context.Context, header http.Header) (*aut
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	if !session.ExpiresAt.After(time.Now()) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("login required"))
+	}
 	if session.LastSeenAt.IsZero() || time.Since(session.LastSeenAt) >= sessionTouchInterval {
 		if err := s.db.TouchSession(ctx, session.SessionID); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
@@ -483,7 +497,7 @@ func (a *App) secureCookies() bool {
 
 func (s *authService) secureCookies() bool {
 	a := s.app
-	return a.Config != nil && (a.Config.ManagementTLSEnabled || a.Config.Env == "production" || a.Config.ManagementCookieSecure)
+	return a.Config != nil && (a.Config.ManagementTLSEnabled || a.Config.Env == "production" || a.Config.ManagementCookieSecure || strings.HasPrefix(strings.ToLower(a.Config.ManagementPublicURL), "https://"))
 }
 
 func dbUserToProto(user db.User) *p2pstreamv1.User {
@@ -496,6 +510,8 @@ func dbUserToProto(user db.User) *p2pstreamv1.User {
 
 func protoRole(role string) p2pstreamv1.UserRole {
 	switch role {
+	case "viewer":
+		return p2pstreamv1.UserRole_USER_ROLE_VIEWER
 	case roleString(p2pstreamv1.UserRole_USER_ROLE_ADMIN):
 		return p2pstreamv1.UserRole_USER_ROLE_ADMIN
 	default:
@@ -505,6 +521,8 @@ func protoRole(role string) p2pstreamv1.UserRole {
 
 func roleString(role p2pstreamv1.UserRole) string {
 	switch role {
+	case p2pstreamv1.UserRole_USER_ROLE_VIEWER:
+		return "viewer"
 	case p2pstreamv1.UserRole_USER_ROLE_ADMIN:
 		return "admin"
 	default:

@@ -17,11 +17,13 @@ export async function connectRPCResponse(
   baseURL: string,
   method: string,
   payload: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ): Promise<APIResponse> {
   const response = await request.post(new URL(servicePath + method, baseURL).toString(), {
     data: payload,
     headers: {
       "Content-Type": "application/json",
+      ...headers,
     },
   });
   if (!response.ok()) {

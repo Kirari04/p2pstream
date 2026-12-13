@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { existsSync, mkdirSync, statSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { resolve } from "path";
 import { authenticate } from "../e2e/helpers/auth";
 import { connectRPC } from "../e2e/helpers/connect";
@@ -76,6 +76,7 @@ test.describe("docs screenshots", () => {
       await capture(page, "first_login_setup_admin.png");
 
       await authenticate(page, appBaseURL, {
+        setupToken: readFileSync(resolve(repoDir, "tmp/docs-screenshots-data/setup-token"), "utf8").trim(),
         managementPort,
         managementBaseURL,
         username,

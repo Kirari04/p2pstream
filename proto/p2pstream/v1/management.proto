@@ -5,6 +5,7 @@ package p2pstream.v1;
 enum UserRole {
   USER_ROLE_UNSPECIFIED = 0;
   USER_ROLE_ADMIN = 1;
+  USER_ROLE_VIEWER = 2;
 }
 
 enum ProxyState {
@@ -1288,13 +1289,22 @@ message ManagementAccessToken {
   int64 last_used_at_unix_millis = 5;
   int64 created_at_unix_millis = 6;
   int64 updated_at_unix_millis = 7;
+  bool read_only = 8;
 }
 
 message CreateManagementAccessTokenRequest {
   string name = 1;
   bool enabled = 2;
   int64 expires_at_unix_millis = 3;
+  bool read_only = 4;
 }
+
+message SetManagementAccessTokenEnabledRequest {
+  int64 id = 1;
+  bool enabled = 2;
+}
+
+message SetManagementAccessTokenEnabledResponse {}
 
 message CreateManagementAccessTokenResponse {
   ManagementAccessToken access_token = 1;
@@ -2630,11 +2640,9 @@ message GetSetupStateResponse {
 }
 
 message SetupAdminRequest {
-  reserved 3;
-  reserved "setup_token";
-
   string username = 1;
   string password = 2;
+  string setup_token = 3;
 }
 
 message SetupAdminResponse {
@@ -3446,6 +3454,7 @@ service AgentManagementService {
   rpc ReportAgentUpdate(ReportAgentUpdateRequest) returns (ReportAgentUpdateResponse) {}
   rpc CreateManagementAccessToken(CreateManagementAccessTokenRequest) returns (CreateManagementAccessTokenResponse) {}
   rpc ListManagementAccessTokens(ListManagementAccessTokensRequest) returns (ListManagementAccessTokensResponse) {}
+  rpc SetManagementAccessTokenEnabled(SetManagementAccessTokenEnabledRequest) returns (SetManagementAccessTokenEnabledResponse) {}
   rpc DeleteManagementAccessToken(DeleteManagementAccessTokenRequest) returns (DeleteManagementAccessTokenResponse) {}
   rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse) {}
   rpc CreateEnvironment(CreateEnvironmentRequest) returns (CreateEnvironmentResponse) {}

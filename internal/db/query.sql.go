@@ -25,7 +25,7 @@ func (q *Queries) AssignDefaultLocalAccessLoginTemplate(ctx context.Context, loc
 	return result.RowsAffected()
 }
 
-const clearEnvironmentTrust = `-- name: ClearEnvironmentTrust :one
+const clearEnvironmentTrustSecrets = `-- name: ClearEnvironmentTrustSecrets :one
 UPDATE environments
 SET trusted_certificate_pem = '',
     trusted_certificate_sha256 = '',
@@ -36,22 +36,43 @@ SET trusted_certificate_pem = '',
     last_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 `
 
-func (q *Queries) ClearEnvironmentTrust(ctx context.Context, id int64) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, clearEnvironmentTrust, id)
-	var i Environment
+type ClearEnvironmentTrustSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) ClearEnvironmentTrustSecrets(ctx context.Context, id int64) (ClearEnvironmentTrustSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, clearEnvironmentTrustSecrets, id)
+	var i ClearEnvironmentTrustSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ManagementUrl,
 		&i.Transport,
 		&i.AgentID,
-		&i.AccessToken,
+		&i.Column6,
 		&i.TrustedCertificatePem,
 		&i.TrustedCertificateSha256,
 		&i.TrustedCertificateSubject,
@@ -173,19 +194,19 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) (Agent
 	return i, err
 }
 
-const createEnvironment = `-- name: CreateEnvironment :one
+const createEnvironmentSecrets = `-- name: CreateEnvironmentSecrets :one
 INSERT INTO environments (
     name, management_url, transport, agent_id, access_token, response_header_timeout_millis, enabled
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?
+    ?1, ?2, ?3, ?4, secret_seal('environments.access_token', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='environments'),0)+1, CAST(?5 AS TEXT)), ?6, ?7
 )
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 `
 
-type CreateEnvironmentParams struct {
+type CreateEnvironmentSecretsParams struct {
 	Name                        string        `json:"name"`
 	ManagementUrl               string        `json:"management_url"`
 	Transport                   string        `json:"transport"`
@@ -195,8 +216,29 @@ type CreateEnvironmentParams struct {
 	Enabled                     int64         `json:"enabled"`
 }
 
-func (q *Queries) CreateEnvironment(ctx context.Context, arg CreateEnvironmentParams) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, createEnvironment,
+type CreateEnvironmentSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) CreateEnvironmentSecrets(ctx context.Context, arg CreateEnvironmentSecretsParams) (CreateEnvironmentSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, createEnvironmentSecrets,
 		arg.Name,
 		arg.ManagementUrl,
 		arg.Transport,
@@ -205,14 +247,14 @@ func (q *Queries) CreateEnvironment(ctx context.Context, arg CreateEnvironmentPa
 		arg.ResponseHeaderTimeoutMillis,
 		arg.Enabled,
 	)
-	var i Environment
+	var i CreateEnvironmentSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ManagementUrl,
 		&i.Transport,
 		&i.AgentID,
-		&i.AccessToken,
+		&i.Column6,
 		&i.TrustedCertificatePem,
 		&i.TrustedCertificateSha256,
 		&i.TrustedCertificateSubject,
@@ -231,13 +273,14 @@ func (q *Queries) CreateEnvironment(ctx context.Context, arg CreateEnvironmentPa
 
 const createManagementAccessToken = `-- name: CreateManagementAccessToken :one
 INSERT INTO management_access_tokens (name, token_hash, role, enabled, expires_at)
-VALUES (?, ?, 'admin', ?, ?)
+VALUES (?1, ?2, CASE WHEN CAST(?3 AS INTEGER) = 1 THEN 'viewer' ELSE 'admin' END, ?4, ?5)
 RETURNING id, name, token_hash, role, enabled, expires_at, last_used_at, created_at, updated_at
 `
 
 type CreateManagementAccessTokenParams struct {
 	Name      string       `json:"name"`
 	TokenHash string       `json:"token_hash"`
+	ReadOnly  int64        `json:"read_only"`
 	Enabled   int64        `json:"enabled"`
 	ExpiresAt sql.NullTime `json:"expires_at"`
 }
@@ -246,6 +289,7 @@ func (q *Queries) CreateManagementAccessToken(ctx context.Context, arg CreateMan
 	row := q.db.QueryRowContext(ctx, createManagementAccessToken,
 		arg.Name,
 		arg.TokenHash,
+		arg.ReadOnly,
 		arg.Enabled,
 		arg.ExpiresAt,
 	)
@@ -878,132 +922,6 @@ func (q *Queries) CreatePublicRoute(ctx context.Context, arg CreatePublicRoutePa
 	return i, err
 }
 
-const createPublicRouteTarget = `-- name: CreatePublicRouteTarget :one
-INSERT INTO public_route_targets (
-    route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
-    agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-    upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
-    health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
-    health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
-    health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-    static_response_body, static_response_body_mode, static_response_template_id, destination_policy_json
-) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-)
-RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
-          agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-          upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
-          health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
-          health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
-          health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
-`
-
-type CreatePublicRouteTargetParams struct {
-	RouteID                             int64         `json:"route_id"`
-	Name                                string        `json:"name"`
-	Position                            int64         `json:"position"`
-	PriorityGroup                       int64         `json:"priority_group"`
-	Weight                              int64         `json:"weight"`
-	Enabled                             int64         `json:"enabled"`
-	TargetType                          string        `json:"target_type"`
-	Url                                 string        `json:"url"`
-	Transport                           string        `json:"transport"`
-	AgentSelectorJson                   string        `json:"agent_selector_json"`
-	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
-	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
-	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
-	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
-	UpstreamBasicAuthPassword           string        `json:"upstream_basic_auth_password"`
-	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
-	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
-	HealthCheckMethod                   string        `json:"health_check_method"`
-	HealthCheckPath                     string        `json:"health_check_path"`
-	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
-	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
-	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
-	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
-	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
-	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
-	StaticStatusCode                    int64         `json:"static_status_code"`
-	StaticResponseBody                  string        `json:"static_response_body"`
-	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
-	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
-	DestinationPolicyJson               string        `json:"destination_policy_json"`
-}
-
-func (q *Queries) CreatePublicRouteTarget(ctx context.Context, arg CreatePublicRouteTargetParams) (PublicRouteTarget, error) {
-	row := q.db.QueryRowContext(ctx, createPublicRouteTarget,
-		arg.RouteID,
-		arg.Name,
-		arg.Position,
-		arg.PriorityGroup,
-		arg.Weight,
-		arg.Enabled,
-		arg.TargetType,
-		arg.Url,
-		arg.Transport,
-		arg.AgentSelectorJson,
-		arg.AgentLoadBalancing,
-		arg.TlsSkipVerify,
-		arg.UpstreamBasicAuthEnabled,
-		arg.UpstreamBasicAuthUsername,
-		arg.UpstreamBasicAuthPassword,
-		arg.UpstreamResponseHeaderTimeoutMillis,
-		arg.HealthCheckEnabled,
-		arg.HealthCheckMethod,
-		arg.HealthCheckPath,
-		arg.HealthCheckIntervalMillis,
-		arg.HealthCheckTimeoutMillis,
-		arg.HealthCheckHealthyThreshold,
-		arg.HealthCheckUnhealthyThreshold,
-		arg.HealthCheckExpectedStatusMin,
-		arg.HealthCheckExpectedStatusMax,
-		arg.StaticStatusCode,
-		arg.StaticResponseBody,
-		arg.StaticResponseBodyMode,
-		arg.StaticResponseTemplateID,
-		arg.DestinationPolicyJson,
-	)
-	var i PublicRouteTarget
-	err := row.Scan(
-		&i.ID,
-		&i.RouteID,
-		&i.Name,
-		&i.Position,
-		&i.PriorityGroup,
-		&i.Weight,
-		&i.Enabled,
-		&i.TargetType,
-		&i.Url,
-		&i.Transport,
-		&i.AgentSelectorJson,
-		&i.AgentLoadBalancing,
-		&i.TlsSkipVerify,
-		&i.UpstreamBasicAuthEnabled,
-		&i.UpstreamBasicAuthUsername,
-		&i.UpstreamBasicAuthPassword,
-		&i.UpstreamResponseHeaderTimeoutMillis,
-		&i.HealthCheckEnabled,
-		&i.HealthCheckMethod,
-		&i.HealthCheckPath,
-		&i.HealthCheckIntervalMillis,
-		&i.HealthCheckTimeoutMillis,
-		&i.HealthCheckHealthyThreshold,
-		&i.HealthCheckUnhealthyThreshold,
-		&i.HealthCheckExpectedStatusMin,
-		&i.HealthCheckExpectedStatusMax,
-		&i.StaticStatusCode,
-		&i.StaticResponseBody,
-		&i.StaticResponseBodyMode,
-		&i.StaticResponseTemplateID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DestinationPolicyJson,
-	)
-	return i, err
-}
-
 const createPublicRouteTargetResponseHeader = `-- name: CreatePublicRouteTargetResponseHeader :one
 INSERT INTO public_route_target_response_headers (target_id, position, name, value)
 VALUES (?, ?, ?, ?)
@@ -1037,13 +955,175 @@ func (q *Queries) CreatePublicRouteTargetResponseHeader(ctx context.Context, arg
 	return i, err
 }
 
-const createPublicRouteTargetUpstreamHeader = `-- name: CreatePublicRouteTargetUpstreamHeader :one
-INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive)
-VALUES (?, ?, ?, ?, ?)
-RETURNING id, target_id, position, name, value, sensitive, created_at, updated_at
+const createPublicRouteTargetSecrets = `-- name: CreatePublicRouteTargetSecrets :one
+INSERT INTO public_route_targets (
+    route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
+    agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
+    upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+    health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
+    health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
+    health_check_expected_status_min, health_check_expected_status_max, static_status_code,
+    static_response_body, static_response_body_mode, static_response_template_id, destination_policy_json
+) VALUES (
+    ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, secret_seal('public_route_targets.upstream_basic_auth_password', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_route_targets'),0)+1, CAST(?15 AS TEXT)), ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30
+)
+RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
+          agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
+          upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
+          health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
+          health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
+          health_check_expected_status_min, health_check_expected_status_max, static_status_code,
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 `
 
-type CreatePublicRouteTargetUpstreamHeaderParams struct {
+type CreatePublicRouteTargetSecretsParams struct {
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	UpstreamBasicAuthPassword           string        `json:"upstream_basic_auth_password"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+type CreatePublicRouteTargetSecretsRow struct {
+	ID                                  int64         `json:"id"`
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	Column16                            string        `json:"column_16"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	CreatedAt                           time.Time     `json:"created_at"`
+	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+func (q *Queries) CreatePublicRouteTargetSecrets(ctx context.Context, arg CreatePublicRouteTargetSecretsParams) (CreatePublicRouteTargetSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, createPublicRouteTargetSecrets,
+		arg.RouteID,
+		arg.Name,
+		arg.Position,
+		arg.PriorityGroup,
+		arg.Weight,
+		arg.Enabled,
+		arg.TargetType,
+		arg.Url,
+		arg.Transport,
+		arg.AgentSelectorJson,
+		arg.AgentLoadBalancing,
+		arg.TlsSkipVerify,
+		arg.UpstreamBasicAuthEnabled,
+		arg.UpstreamBasicAuthUsername,
+		arg.UpstreamBasicAuthPassword,
+		arg.UpstreamResponseHeaderTimeoutMillis,
+		arg.HealthCheckEnabled,
+		arg.HealthCheckMethod,
+		arg.HealthCheckPath,
+		arg.HealthCheckIntervalMillis,
+		arg.HealthCheckTimeoutMillis,
+		arg.HealthCheckHealthyThreshold,
+		arg.HealthCheckUnhealthyThreshold,
+		arg.HealthCheckExpectedStatusMin,
+		arg.HealthCheckExpectedStatusMax,
+		arg.StaticStatusCode,
+		arg.StaticResponseBody,
+		arg.StaticResponseBodyMode,
+		arg.StaticResponseTemplateID,
+		arg.DestinationPolicyJson,
+	)
+	var i CreatePublicRouteTargetSecretsRow
+	err := row.Scan(
+		&i.ID,
+		&i.RouteID,
+		&i.Name,
+		&i.Position,
+		&i.PriorityGroup,
+		&i.Weight,
+		&i.Enabled,
+		&i.TargetType,
+		&i.Url,
+		&i.Transport,
+		&i.AgentSelectorJson,
+		&i.AgentLoadBalancing,
+		&i.TlsSkipVerify,
+		&i.UpstreamBasicAuthEnabled,
+		&i.UpstreamBasicAuthUsername,
+		&i.Column16,
+		&i.UpstreamResponseHeaderTimeoutMillis,
+		&i.HealthCheckEnabled,
+		&i.HealthCheckMethod,
+		&i.HealthCheckPath,
+		&i.HealthCheckIntervalMillis,
+		&i.HealthCheckTimeoutMillis,
+		&i.HealthCheckHealthyThreshold,
+		&i.HealthCheckUnhealthyThreshold,
+		&i.HealthCheckExpectedStatusMin,
+		&i.HealthCheckExpectedStatusMax,
+		&i.StaticStatusCode,
+		&i.StaticResponseBody,
+		&i.StaticResponseBodyMode,
+		&i.StaticResponseTemplateID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DestinationPolicyJson,
+	)
+	return i, err
+}
+
+const createPublicRouteTargetUpstreamHeaderSecrets = `-- name: CreatePublicRouteTargetUpstreamHeaderSecrets :one
+INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive)
+VALUES (?1, ?2, ?3, secret_seal('public_route_target_upstream_headers.value', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_route_target_upstream_headers'),0)+1, CAST(?4 AS TEXT)), ?5)
+RETURNING id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at
+`
+
+type CreatePublicRouteTargetUpstreamHeaderSecretsParams struct {
 	TargetID  int64  `json:"target_id"`
 	Position  int64  `json:"position"`
 	Name      string `json:"name"`
@@ -1051,21 +1131,32 @@ type CreatePublicRouteTargetUpstreamHeaderParams struct {
 	Sensitive int64  `json:"sensitive"`
 }
 
-func (q *Queries) CreatePublicRouteTargetUpstreamHeader(ctx context.Context, arg CreatePublicRouteTargetUpstreamHeaderParams) (PublicRouteTargetUpstreamHeader, error) {
-	row := q.db.QueryRowContext(ctx, createPublicRouteTargetUpstreamHeader,
+type CreatePublicRouteTargetUpstreamHeaderSecretsRow struct {
+	ID        int64     `json:"id"`
+	TargetID  int64     `json:"target_id"`
+	Position  int64     `json:"position"`
+	Name      string    `json:"name"`
+	Column5   string    `json:"column_5"`
+	Sensitive int64     `json:"sensitive"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) CreatePublicRouteTargetUpstreamHeaderSecrets(ctx context.Context, arg CreatePublicRouteTargetUpstreamHeaderSecretsParams) (CreatePublicRouteTargetUpstreamHeaderSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, createPublicRouteTargetUpstreamHeaderSecrets,
 		arg.TargetID,
 		arg.Position,
 		arg.Name,
 		arg.Value,
 		arg.Sensitive,
 	)
-	var i PublicRouteTargetUpstreamHeader
+	var i CreatePublicRouteTargetUpstreamHeaderSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.TargetID,
 		&i.Position,
 		&i.Name,
-		&i.Value,
+		&i.Column5,
 		&i.Sensitive,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1266,13 +1357,13 @@ func (q *Queries) CreatePublicTlsCertificate(ctx context.Context, arg CreatePubl
 	return i, err
 }
 
-const createPublicTlsDnsCredential = `-- name: CreatePublicTlsDnsCredential :one
+const createPublicTlsDnsCredentialSecrets = `-- name: CreatePublicTlsDnsCredentialSecrets :one
 INSERT INTO public_tls_dns_credentials (name, provider, cloudflare_zone_id, api_token, enabled)
-VALUES (?, ?, ?, ?, ?)
-RETURNING id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+VALUES (?1, ?2, ?3, secret_seal('public_tls_dns_credentials.api_token', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_tls_dns_credentials'),0)+1, CAST(?4 AS TEXT)), ?5)
+RETURNING id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 `
 
-type CreatePublicTlsDnsCredentialParams struct {
+type CreatePublicTlsDnsCredentialSecretsParams struct {
 	Name             string `json:"name"`
 	Provider         string `json:"provider"`
 	CloudflareZoneID string `json:"cloudflare_zone_id"`
@@ -1280,21 +1371,32 @@ type CreatePublicTlsDnsCredentialParams struct {
 	Enabled          int64  `json:"enabled"`
 }
 
-func (q *Queries) CreatePublicTlsDnsCredential(ctx context.Context, arg CreatePublicTlsDnsCredentialParams) (PublicTlsDnsCredential, error) {
-	row := q.db.QueryRowContext(ctx, createPublicTlsDnsCredential,
+type CreatePublicTlsDnsCredentialSecretsRow struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Provider         string    `json:"provider"`
+	CloudflareZoneID string    `json:"cloudflare_zone_id"`
+	Column5          string    `json:"column_5"`
+	Enabled          int64     `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (q *Queries) CreatePublicTlsDnsCredentialSecrets(ctx context.Context, arg CreatePublicTlsDnsCredentialSecretsParams) (CreatePublicTlsDnsCredentialSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, createPublicTlsDnsCredentialSecrets,
 		arg.Name,
 		arg.Provider,
 		arg.CloudflareZoneID,
 		arg.ApiToken,
 		arg.Enabled,
 	)
-	var i PublicTlsDnsCredential
+	var i CreatePublicTlsDnsCredentialSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Provider,
 		&i.CloudflareZoneID,
-		&i.ApiToken,
+		&i.Column5,
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1418,7 +1520,7 @@ func (q *Queries) CreatePublicTrustedProxySource(ctx context.Context, arg Create
 	return i, err
 }
 
-const createPublicWafCaptchaProvider = `-- name: CreatePublicWafCaptchaProvider :one
+const createPublicWafCaptchaProviderSecrets = `-- name: CreatePublicWafCaptchaProviderSecrets :one
 INSERT INTO public_waf_captcha_providers (
     name,
     provider_type,
@@ -1426,12 +1528,12 @@ INSERT INTO public_waf_captcha_providers (
     secret_key,
     enabled
 ) VALUES (
-    ?, ?, ?, ?, ?
+    ?1, ?2, ?3, secret_seal('public_waf_captcha_providers.secret_key', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_waf_captcha_providers'),0)+1, CAST(?4 AS TEXT)), ?5
 )
-RETURNING id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+RETURNING id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 `
 
-type CreatePublicWafCaptchaProviderParams struct {
+type CreatePublicWafCaptchaProviderSecretsParams struct {
 	Name         string `json:"name"`
 	ProviderType string `json:"provider_type"`
 	SiteKey      string `json:"site_key"`
@@ -1439,21 +1541,32 @@ type CreatePublicWafCaptchaProviderParams struct {
 	Enabled      int64  `json:"enabled"`
 }
 
-func (q *Queries) CreatePublicWafCaptchaProvider(ctx context.Context, arg CreatePublicWafCaptchaProviderParams) (PublicWafCaptchaProvider, error) {
-	row := q.db.QueryRowContext(ctx, createPublicWafCaptchaProvider,
+type CreatePublicWafCaptchaProviderSecretsRow struct {
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	ProviderType string    `json:"provider_type"`
+	SiteKey      string    `json:"site_key"`
+	Column5      string    `json:"column_5"`
+	Enabled      int64     `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (q *Queries) CreatePublicWafCaptchaProviderSecrets(ctx context.Context, arg CreatePublicWafCaptchaProviderSecretsParams) (CreatePublicWafCaptchaProviderSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, createPublicWafCaptchaProviderSecrets,
 		arg.Name,
 		arg.ProviderType,
 		arg.SiteKey,
 		arg.SecretKey,
 		arg.Enabled,
 	)
-	var i PublicWafCaptchaProvider
+	var i CreatePublicWafCaptchaProviderSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ProviderType,
 		&i.SiteKey,
-		&i.SecretKey,
+		&i.Column5,
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -2171,7 +2284,7 @@ func (q *Queries) DeletePublicWafRule(ctx context.Context, id int64) error {
 
 const deleteStalePublicAccessSessions = `-- name: DeleteStalePublicAccessSessions :execrows
 DELETE FROM public_access_sessions
-WHERE revoked_at IS NOT NULL OR expires_at <= CURRENT_TIMESTAMP
+WHERE revoked_at IS NOT NULL OR julianday(expires_at) <= julianday('now')
 `
 
 func (q *Queries) DeleteStalePublicAccessSessions(ctx context.Context) (int64, error) {
@@ -2255,7 +2368,7 @@ SELECT id, name, token_hash, role, enabled, expires_at, last_used_at, created_at
 FROM management_access_tokens
 WHERE token_hash = ?
   AND enabled = 1
-  AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+  AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))
 `
 
 func (q *Queries) GetActiveManagementAccessTokenByHash(ctx context.Context, tokenHash string) (ManagementAccessToken, error) {
@@ -2291,7 +2404,7 @@ JOIN public_access_providers p ON p.id = s.provider_id
 WHERE s.provider_id = ?
   AND s.token_hash = ?
   AND s.revoked_at IS NULL
-  AND s.expires_at > CURRENT_TIMESTAMP
+  AND julianday(s.expires_at) > julianday('now')
   AND u.enabled = 1
   AND p.enabled = 1
   AND p.provider_type = 'local'
@@ -2342,7 +2455,7 @@ FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = ?
   AND s.revoked_at IS NULL
-  AND s.expires_at > CURRENT_TIMESTAMP
+  AND julianday(s.expires_at) > julianday('now')
   AND u.disabled_at IS NULL
 `
 
@@ -2526,8 +2639,8 @@ func (q *Queries) GetEnabledPublicAccessUserByProviderAndUsername(ctx context.Co
 	return i, err
 }
 
-const getEnvironment = `-- name: GetEnvironment :one
-SELECT id, name, management_url, transport, agent_id, access_token,
+const getEnvironmentSecrets = `-- name: GetEnvironmentSecrets :one
+SELECT id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
        trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
        last_observed_certificate_pem, last_observed_certificate_sha256,
        response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
@@ -2535,9 +2648,30 @@ FROM environments
 WHERE id = ?
 `
 
-func (q *Queries) GetEnvironment(ctx context.Context, id int64) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, getEnvironment, id)
-	var i Environment
+type GetEnvironmentSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	AccessToken                   string        `json:"access_token"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) GetEnvironmentSecrets(ctx context.Context, id int64) (GetEnvironmentSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getEnvironmentSecrets, id)
+	var i GetEnvironmentSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -2911,16 +3045,30 @@ func (q *Queries) GetPublicCacheSettings(ctx context.Context) (PublicCacheSettin
 	return i, err
 }
 
-const getPublicGeoIpSettings = `-- name: GetPublicGeoIpSettings :one
-SELECT id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+const getPublicGeoIpSettingsSecrets = `-- name: GetPublicGeoIpSettingsSecrets :one
+SELECT id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
        last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 FROM public_geo_ip_settings
 WHERE id = 1
 `
 
-func (q *Queries) GetPublicGeoIpSettings(ctx context.Context) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, getPublicGeoIpSettings)
-	var i PublicGeoIpSetting
+type GetPublicGeoIpSettingsSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	MaxmindLicenseKey   string       `json:"maxmind_license_key"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) GetPublicGeoIpSettingsSecrets(ctx context.Context) (GetPublicGeoIpSettingsSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getPublicGeoIpSettingsSecrets)
+	var i GetPublicGeoIpSettingsSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
@@ -3102,10 +3250,10 @@ func (q *Queries) GetPublicRoute(ctx context.Context, id int64) (PublicRoute, er
 	return i, err
 }
 
-const getPublicRouteTarget = `-- name: GetPublicRouteTarget :one
+const getPublicRouteTargetSecrets = `-- name: GetPublicRouteTargetSecrets :one
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
@@ -3114,9 +3262,45 @@ FROM public_route_targets
 WHERE id = ?
 `
 
-func (q *Queries) GetPublicRouteTarget(ctx context.Context, id int64) (PublicRouteTarget, error) {
-	row := q.db.QueryRowContext(ctx, getPublicRouteTarget, id)
-	var i PublicRouteTarget
+type GetPublicRouteTargetSecretsRow struct {
+	ID                                  int64         `json:"id"`
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	UpstreamBasicAuthPassword           string        `json:"upstream_basic_auth_password"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	CreatedAt                           time.Time     `json:"created_at"`
+	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+func (q *Queries) GetPublicRouteTargetSecrets(ctx context.Context, id int64) (GetPublicRouteTargetSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getPublicRouteTargetSecrets, id)
+	var i GetPublicRouteTargetSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.RouteID,
@@ -3210,15 +3394,26 @@ func (q *Queries) GetPublicTlsCertificate(ctx context.Context, id int64) (Public
 	return i, err
 }
 
-const getPublicTlsDnsCredential = `-- name: GetPublicTlsDnsCredential :one
-SELECT id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+const getPublicTlsDnsCredentialSecrets = `-- name: GetPublicTlsDnsCredentialSecrets :one
+SELECT id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 FROM public_tls_dns_credentials
 WHERE id = ?
 `
 
-func (q *Queries) GetPublicTlsDnsCredential(ctx context.Context, id int64) (PublicTlsDnsCredential, error) {
-	row := q.db.QueryRowContext(ctx, getPublicTlsDnsCredential, id)
-	var i PublicTlsDnsCredential
+type GetPublicTlsDnsCredentialSecretsRow struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Provider         string    `json:"provider"`
+	CloudflareZoneID string    `json:"cloudflare_zone_id"`
+	ApiToken         string    `json:"api_token"`
+	Enabled          int64     `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (q *Queries) GetPublicTlsDnsCredentialSecrets(ctx context.Context, id int64) (GetPublicTlsDnsCredentialSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getPublicTlsDnsCredentialSecrets, id)
+	var i GetPublicTlsDnsCredentialSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -3289,15 +3484,26 @@ func (q *Queries) GetPublicTrustedProxySource(ctx context.Context, id int64) (Pu
 	return i, err
 }
 
-const getPublicWafCaptchaProvider = `-- name: GetPublicWafCaptchaProvider :one
-SELECT id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+const getPublicWafCaptchaProviderSecrets = `-- name: GetPublicWafCaptchaProviderSecrets :one
+SELECT id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 FROM public_waf_captcha_providers
 WHERE id = ?
 `
 
-func (q *Queries) GetPublicWafCaptchaProvider(ctx context.Context, id int64) (PublicWafCaptchaProvider, error) {
-	row := q.db.QueryRowContext(ctx, getPublicWafCaptchaProvider, id)
-	var i PublicWafCaptchaProvider
+type GetPublicWafCaptchaProviderSecretsRow struct {
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	ProviderType string    `json:"provider_type"`
+	SiteKey      string    `json:"site_key"`
+	SecretKey    string    `json:"secret_key"`
+	Enabled      int64     `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (q *Queries) GetPublicWafCaptchaProviderSecrets(ctx context.Context, id int64) (GetPublicWafCaptchaProviderSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getPublicWafCaptchaProviderSecrets, id)
+	var i GetPublicWafCaptchaProviderSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
@@ -3373,15 +3579,22 @@ func (q *Queries) GetPublicWafRule(ctx context.Context, id int64) (PublicWafRule
 	return i, err
 }
 
-const getPublicWafSettings = `-- name: GetPublicWafSettings :one
-SELECT id, cookie_signing_secret, created_at, updated_at
+const getPublicWafSettingsSecrets = `-- name: GetPublicWafSettingsSecrets :one
+SELECT id, CAST(secret_open('public_waf_settings.cookie_signing_secret',id,cookie_signing_secret) AS TEXT) AS cookie_signing_secret, created_at, updated_at
 FROM public_waf_settings
 WHERE id = 1
 `
 
-func (q *Queries) GetPublicWafSettings(ctx context.Context) (PublicWafSetting, error) {
-	row := q.db.QueryRowContext(ctx, getPublicWafSettings)
-	var i PublicWafSetting
+type GetPublicWafSettingsSecretsRow struct {
+	ID                  int64     `json:"id"`
+	CookieSigningSecret string    `json:"cookie_signing_secret"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+func (q *Queries) GetPublicWafSettingsSecrets(ctx context.Context) (GetPublicWafSettingsSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, getPublicWafSettingsSecrets)
+	var i GetPublicWafSettingsSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.CookieSigningSecret,
@@ -4097,8 +4310,8 @@ func (q *Queries) ListConnectionsSince(ctx context.Context, arg ListConnectionsS
 	return items, nil
 }
 
-const listEnvironments = `-- name: ListEnvironments :many
-SELECT id, name, management_url, transport, agent_id, access_token,
+const listEnvironmentsSecrets = `-- name: ListEnvironmentsSecrets :many
+SELECT id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
        trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
        last_observed_certificate_pem, last_observed_certificate_sha256,
        response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
@@ -4106,15 +4319,36 @@ FROM environments
 ORDER BY name ASC, id ASC
 `
 
-func (q *Queries) ListEnvironments(ctx context.Context) ([]Environment, error) {
-	rows, err := q.db.QueryContext(ctx, listEnvironments)
+type ListEnvironmentsSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	AccessToken                   string        `json:"access_token"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) ListEnvironmentsSecrets(ctx context.Context) ([]ListEnvironmentsSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEnvironmentsSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Environment
+	var items []ListEnvironmentsSecretsRow
 	for rows.Next() {
-		var i Environment
+		var i ListEnvironmentsSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -5684,60 +5918,33 @@ func (q *Queries) ListPublicRouteTargetResponseHeadersByTarget(ctx context.Conte
 	return items, nil
 }
 
-const listPublicRouteTargetUpstreamHeaders = `-- name: ListPublicRouteTargetUpstreamHeaders :many
-SELECT id, target_id, position, name, value, sensitive, created_at, updated_at
-FROM public_route_target_upstream_headers
-ORDER BY target_id ASC, position ASC, id ASC
-`
-
-func (q *Queries) ListPublicRouteTargetUpstreamHeaders(ctx context.Context) ([]PublicRouteTargetUpstreamHeader, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetUpstreamHeaders)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PublicRouteTargetUpstreamHeader
-	for rows.Next() {
-		var i PublicRouteTargetUpstreamHeader
-		if err := rows.Scan(
-			&i.ID,
-			&i.TargetID,
-			&i.Position,
-			&i.Name,
-			&i.Value,
-			&i.Sensitive,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPublicRouteTargetUpstreamHeadersByTarget = `-- name: ListPublicRouteTargetUpstreamHeadersByTarget :many
-SELECT id, target_id, position, name, value, sensitive, created_at, updated_at
+const listPublicRouteTargetUpstreamHeadersByTargetSecrets = `-- name: ListPublicRouteTargetUpstreamHeadersByTargetSecrets :many
+SELECT id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at
 FROM public_route_target_upstream_headers
 WHERE target_id = ?
 ORDER BY position ASC, id ASC
 `
 
-func (q *Queries) ListPublicRouteTargetUpstreamHeadersByTarget(ctx context.Context, targetID int64) ([]PublicRouteTargetUpstreamHeader, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetUpstreamHeadersByTarget, targetID)
+type ListPublicRouteTargetUpstreamHeadersByTargetSecretsRow struct {
+	ID        int64     `json:"id"`
+	TargetID  int64     `json:"target_id"`
+	Position  int64     `json:"position"`
+	Name      string    `json:"name"`
+	Value     string    `json:"value"`
+	Sensitive int64     `json:"sensitive"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) ListPublicRouteTargetUpstreamHeadersByTargetSecrets(ctx context.Context, targetID int64) ([]ListPublicRouteTargetUpstreamHeadersByTargetSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetUpstreamHeadersByTargetSecrets, targetID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PublicRouteTargetUpstreamHeader
+	var items []ListPublicRouteTargetUpstreamHeadersByTargetSecretsRow
 	for rows.Next() {
-		var i PublicRouteTargetUpstreamHeader
+		var i ListPublicRouteTargetUpstreamHeadersByTargetSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TargetID,
@@ -5761,27 +5968,113 @@ func (q *Queries) ListPublicRouteTargetUpstreamHeadersByTarget(ctx context.Conte
 	return items, nil
 }
 
-const listPublicRouteTargets = `-- name: ListPublicRouteTargets :many
+const listPublicRouteTargetUpstreamHeadersSecrets = `-- name: ListPublicRouteTargetUpstreamHeadersSecrets :many
+SELECT id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at
+FROM public_route_target_upstream_headers
+ORDER BY target_id ASC, position ASC, id ASC
+`
+
+type ListPublicRouteTargetUpstreamHeadersSecretsRow struct {
+	ID        int64     `json:"id"`
+	TargetID  int64     `json:"target_id"`
+	Position  int64     `json:"position"`
+	Name      string    `json:"name"`
+	Value     string    `json:"value"`
+	Sensitive int64     `json:"sensitive"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) ListPublicRouteTargetUpstreamHeadersSecrets(ctx context.Context) ([]ListPublicRouteTargetUpstreamHeadersSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetUpstreamHeadersSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPublicRouteTargetUpstreamHeadersSecretsRow
+	for rows.Next() {
+		var i ListPublicRouteTargetUpstreamHeadersSecretsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TargetID,
+			&i.Position,
+			&i.Name,
+			&i.Value,
+			&i.Sensitive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPublicRouteTargetsByRouteSecrets = `-- name: ListPublicRouteTargetsByRouteSecrets :many
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
        static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
-ORDER BY route_id ASC, priority_group ASC, position ASC, id ASC
+WHERE route_id = ?
+ORDER BY priority_group ASC, position ASC, id ASC
 `
 
-func (q *Queries) ListPublicRouteTargets(ctx context.Context) ([]PublicRouteTarget, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicRouteTargets)
+type ListPublicRouteTargetsByRouteSecretsRow struct {
+	ID                                  int64         `json:"id"`
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	UpstreamBasicAuthPassword           string        `json:"upstream_basic_auth_password"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	CreatedAt                           time.Time     `json:"created_at"`
+	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+func (q *Queries) ListPublicRouteTargetsByRouteSecrets(ctx context.Context, routeID int64) ([]ListPublicRouteTargetsByRouteSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetsByRouteSecrets, routeID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PublicRouteTarget
+	var items []ListPublicRouteTargetsByRouteSecretsRow
 	for rows.Next() {
-		var i PublicRouteTarget
+		var i ListPublicRouteTargetsByRouteSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RouteID,
@@ -5830,28 +6123,63 @@ func (q *Queries) ListPublicRouteTargets(ctx context.Context) ([]PublicRouteTarg
 	return items, nil
 }
 
-const listPublicRouteTargetsByRoute = `-- name: ListPublicRouteTargetsByRoute :many
+const listPublicRouteTargetsSecrets = `-- name: ListPublicRouteTargetsSecrets :many
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
        static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
-WHERE route_id = ?
-ORDER BY priority_group ASC, position ASC, id ASC
+ORDER BY route_id ASC, priority_group ASC, position ASC, id ASC
 `
 
-func (q *Queries) ListPublicRouteTargetsByRoute(ctx context.Context, routeID int64) ([]PublicRouteTarget, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetsByRoute, routeID)
+type ListPublicRouteTargetsSecretsRow struct {
+	ID                                  int64         `json:"id"`
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	UpstreamBasicAuthPassword           string        `json:"upstream_basic_auth_password"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	CreatedAt                           time.Time     `json:"created_at"`
+	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+func (q *Queries) ListPublicRouteTargetsSecrets(ctx context.Context) ([]ListPublicRouteTargetsSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicRouteTargetsSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PublicRouteTarget
+	var items []ListPublicRouteTargetsSecretsRow
 	for rows.Next() {
-		var i PublicRouteTarget
+		var i ListPublicRouteTargetsSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.RouteID,
@@ -6186,21 +6514,32 @@ func (q *Queries) ListPublicTlsCertificates(ctx context.Context) ([]PublicTlsCer
 	return items, nil
 }
 
-const listPublicTlsDnsCredentials = `-- name: ListPublicTlsDnsCredentials :many
-SELECT id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+const listPublicTlsDnsCredentialsSecrets = `-- name: ListPublicTlsDnsCredentialsSecrets :many
+SELECT id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 FROM public_tls_dns_credentials
 ORDER BY name ASC, id ASC
 `
 
-func (q *Queries) ListPublicTlsDnsCredentials(ctx context.Context) ([]PublicTlsDnsCredential, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicTlsDnsCredentials)
+type ListPublicTlsDnsCredentialsSecretsRow struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Provider         string    `json:"provider"`
+	CloudflareZoneID string    `json:"cloudflare_zone_id"`
+	ApiToken         string    `json:"api_token"`
+	Enabled          int64     `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (q *Queries) ListPublicTlsDnsCredentialsSecrets(ctx context.Context) ([]ListPublicTlsDnsCredentialsSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicTlsDnsCredentialsSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PublicTlsDnsCredential
+	var items []ListPublicTlsDnsCredentialsSecretsRow
 	for rows.Next() {
-		var i PublicTlsDnsCredential
+		var i ListPublicTlsDnsCredentialsSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -6313,21 +6652,32 @@ func (q *Queries) ListPublicTrustedProxySources(ctx context.Context) ([]PublicTr
 	return items, nil
 }
 
-const listPublicWafCaptchaProviders = `-- name: ListPublicWafCaptchaProviders :many
-SELECT id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+const listPublicWafCaptchaProvidersSecrets = `-- name: ListPublicWafCaptchaProvidersSecrets :many
+SELECT id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 FROM public_waf_captcha_providers
 ORDER BY name ASC, id ASC
 `
 
-func (q *Queries) ListPublicWafCaptchaProviders(ctx context.Context) ([]PublicWafCaptchaProvider, error) {
-	rows, err := q.db.QueryContext(ctx, listPublicWafCaptchaProviders)
+type ListPublicWafCaptchaProvidersSecretsRow struct {
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	ProviderType string    `json:"provider_type"`
+	SiteKey      string    `json:"site_key"`
+	SecretKey    string    `json:"secret_key"`
+	Enabled      int64     `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (q *Queries) ListPublicWafCaptchaProvidersSecrets(ctx context.Context) ([]ListPublicWafCaptchaProvidersSecretsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPublicWafCaptchaProvidersSecrets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []PublicWafCaptchaProvider
+	var items []ListPublicWafCaptchaProvidersSecretsRow
 	for rows.Next() {
-		var i PublicWafCaptchaProvider
+		var i ListPublicWafCaptchaProvidersSecretsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
@@ -7175,24 +7525,55 @@ func (q *Queries) RevokeUserSessions(ctx context.Context, userID int64) (int64, 
 	return result.RowsAffected()
 }
 
-const setPublicGeoIpUpdateAttempt = `-- name: SetPublicGeoIpUpdateAttempt :one
+const setManagementAccessTokenEnabled = `-- name: SetManagementAccessTokenEnabled :execrows
+UPDATE management_access_tokens SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+`
+
+type SetManagementAccessTokenEnabledParams struct {
+	Enabled int64 `json:"enabled"`
+	ID      int64 `json:"id"`
+}
+
+func (q *Queries) SetManagementAccessTokenEnabled(ctx context.Context, arg SetManagementAccessTokenEnabledParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setManagementAccessTokenEnabled, arg.Enabled, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setPublicGeoIpUpdateAttemptSecrets = `-- name: SetPublicGeoIpUpdateAttemptSecrets :one
 UPDATE public_geo_ip_settings
 SET last_update_attempt_at = ?,
     last_update_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 `
 
-func (q *Queries) SetPublicGeoIpUpdateAttempt(ctx context.Context, lastUpdateAttemptAt sql.NullTime) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateAttempt, lastUpdateAttemptAt)
-	var i PublicGeoIpSetting
+type SetPublicGeoIpUpdateAttemptSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	Column4             string       `json:"column_4"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) SetPublicGeoIpUpdateAttemptSecrets(ctx context.Context, lastUpdateAttemptAt sql.NullTime) (SetPublicGeoIpUpdateAttemptSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateAttemptSecrets, lastUpdateAttemptAt)
+	var i SetPublicGeoIpUpdateAttemptSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
 		&i.MaxmindAccountID,
-		&i.MaxmindLicenseKey,
+		&i.Column4,
 		&i.DatabaseType,
 		&i.DatabaseBuildAt,
 		&i.LastUpdateAttemptAt,
@@ -7204,29 +7585,43 @@ func (q *Queries) SetPublicGeoIpUpdateAttempt(ctx context.Context, lastUpdateAtt
 	return i, err
 }
 
-const setPublicGeoIpUpdateError = `-- name: SetPublicGeoIpUpdateError :one
+const setPublicGeoIpUpdateErrorSecrets = `-- name: SetPublicGeoIpUpdateErrorSecrets :one
 UPDATE public_geo_ip_settings
 SET last_update_attempt_at = ?,
     last_update_error = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 `
 
-type SetPublicGeoIpUpdateErrorParams struct {
+type SetPublicGeoIpUpdateErrorSecretsParams struct {
 	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
 	LastUpdateError     string       `json:"last_update_error"`
 }
 
-func (q *Queries) SetPublicGeoIpUpdateError(ctx context.Context, arg SetPublicGeoIpUpdateErrorParams) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateError, arg.LastUpdateAttemptAt, arg.LastUpdateError)
-	var i PublicGeoIpSetting
+type SetPublicGeoIpUpdateErrorSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	Column4             string       `json:"column_4"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) SetPublicGeoIpUpdateErrorSecrets(ctx context.Context, arg SetPublicGeoIpUpdateErrorSecretsParams) (SetPublicGeoIpUpdateErrorSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateErrorSecrets, arg.LastUpdateAttemptAt, arg.LastUpdateError)
+	var i SetPublicGeoIpUpdateErrorSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
 		&i.MaxmindAccountID,
-		&i.MaxmindLicenseKey,
+		&i.Column4,
 		&i.DatabaseType,
 		&i.DatabaseBuildAt,
 		&i.LastUpdateAttemptAt,
@@ -7238,7 +7633,7 @@ func (q *Queries) SetPublicGeoIpUpdateError(ctx context.Context, arg SetPublicGe
 	return i, err
 }
 
-const setPublicGeoIpUpdateSuccess = `-- name: SetPublicGeoIpUpdateSuccess :one
+const setPublicGeoIpUpdateSuccessSecrets = `-- name: SetPublicGeoIpUpdateSuccessSecrets :one
 UPDATE public_geo_ip_settings
 SET database_type = ?,
     database_build_at = ?,
@@ -7247,30 +7642,44 @@ SET database_type = ?,
     last_update_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 `
 
-type SetPublicGeoIpUpdateSuccessParams struct {
+type SetPublicGeoIpUpdateSuccessSecretsParams struct {
 	DatabaseType        string       `json:"database_type"`
 	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
 	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
 	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
 }
 
-func (q *Queries) SetPublicGeoIpUpdateSuccess(ctx context.Context, arg SetPublicGeoIpUpdateSuccessParams) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateSuccess,
+type SetPublicGeoIpUpdateSuccessSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	Column4             string       `json:"column_4"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) SetPublicGeoIpUpdateSuccessSecrets(ctx context.Context, arg SetPublicGeoIpUpdateSuccessSecretsParams) (SetPublicGeoIpUpdateSuccessSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, setPublicGeoIpUpdateSuccessSecrets,
 		arg.DatabaseType,
 		arg.DatabaseBuildAt,
 		arg.LastUpdateAttemptAt,
 		arg.LastUpdateSuccessAt,
 	)
-	var i PublicGeoIpSetting
+	var i SetPublicGeoIpUpdateSuccessSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
 		&i.MaxmindAccountID,
-		&i.MaxmindLicenseKey,
+		&i.Column4,
 		&i.DatabaseType,
 		&i.DatabaseBuildAt,
 		&i.LastUpdateAttemptAt,
@@ -7573,37 +7982,70 @@ func (q *Queries) TouchSession(ctx context.Context, id int64) error {
 	return err
 }
 
-const trustEnvironmentCertificate = `-- name: TrustEnvironmentCertificate :one
+const trustEnvironmentCertificateSecrets = `-- name: TrustEnvironmentCertificateSecrets :one
 UPDATE environments
-SET trusted_certificate_pem = last_observed_certificate_pem,
-    trusted_certificate_sha256 = last_observed_certificate_sha256,
+SET trusted_certificate_pem = ?,
+    trusted_certificate_sha256 = ?,
     trusted_certificate_subject = ?,
     trusted_certificate_not_after = ?,
     last_error = '',
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+WHERE id = ? AND last_observed_certificate_sha256 = ? AND management_url = ?
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 `
 
-type TrustEnvironmentCertificateParams struct {
-	TrustedCertificateSubject  string       `json:"trusted_certificate_subject"`
-	TrustedCertificateNotAfter sql.NullTime `json:"trusted_certificate_not_after"`
-	ID                         int64        `json:"id"`
+type TrustEnvironmentCertificateSecretsParams struct {
+	TrustedCertificatePem         string       `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string       `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string       `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime `json:"trusted_certificate_not_after"`
+	ID                            int64        `json:"id"`
+	LastObservedCertificateSha256 string       `json:"last_observed_certificate_sha256"`
+	ManagementUrl                 string       `json:"management_url"`
 }
 
-func (q *Queries) TrustEnvironmentCertificate(ctx context.Context, arg TrustEnvironmentCertificateParams) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, trustEnvironmentCertificate, arg.TrustedCertificateSubject, arg.TrustedCertificateNotAfter, arg.ID)
-	var i Environment
+type TrustEnvironmentCertificateSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) TrustEnvironmentCertificateSecrets(ctx context.Context, arg TrustEnvironmentCertificateSecretsParams) (TrustEnvironmentCertificateSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, trustEnvironmentCertificateSecrets,
+		arg.TrustedCertificatePem,
+		arg.TrustedCertificateSha256,
+		arg.TrustedCertificateSubject,
+		arg.TrustedCertificateNotAfter,
+		arg.ID,
+		arg.LastObservedCertificateSha256,
+		arg.ManagementUrl,
+	)
+	var i TrustEnvironmentCertificateSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ManagementUrl,
 		&i.Transport,
 		&i.AgentID,
-		&i.AccessToken,
+		&i.Column6,
 		&i.TrustedCertificatePem,
 		&i.TrustedCertificateSha256,
 		&i.TrustedCertificateSubject,
@@ -7719,24 +8161,161 @@ func (q *Queries) UpdateConnectionDisconnected(ctx context.Context, id int64) er
 	return err
 }
 
-const updateEnvironment = `-- name: UpdateEnvironment :one
+const updateEnvironmentCheckResultSecrets = `-- name: UpdateEnvironmentCheckResultSecrets :one
 UPDATE environments
-SET name = ?,
-    management_url = ?,
-    transport = ?,
-    agent_id = ?,
-    access_token = ?,
-    response_header_timeout_millis = ?,
-    enabled = ?,
+SET last_checked_at = CURRENT_TIMESTAMP,
+    last_error = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 `
 
-type UpdateEnvironmentParams struct {
+type UpdateEnvironmentCheckResultSecretsParams struct {
+	LastError string `json:"last_error"`
+	ID        int64  `json:"id"`
+}
+
+type UpdateEnvironmentCheckResultSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) UpdateEnvironmentCheckResultSecrets(ctx context.Context, arg UpdateEnvironmentCheckResultSecretsParams) (UpdateEnvironmentCheckResultSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updateEnvironmentCheckResultSecrets, arg.LastError, arg.ID)
+	var i UpdateEnvironmentCheckResultSecretsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ManagementUrl,
+		&i.Transport,
+		&i.AgentID,
+		&i.Column6,
+		&i.TrustedCertificatePem,
+		&i.TrustedCertificateSha256,
+		&i.TrustedCertificateSubject,
+		&i.TrustedCertificateNotAfter,
+		&i.LastObservedCertificatePem,
+		&i.LastObservedCertificateSha256,
+		&i.ResponseHeaderTimeoutMillis,
+		&i.Enabled,
+		&i.LastCheckedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateEnvironmentObservedCertificateSecrets = `-- name: UpdateEnvironmentObservedCertificateSecrets :one
+UPDATE environments
+SET last_observed_certificate_pem = ?,
+    last_observed_certificate_sha256 = ?,
+    last_checked_at = CURRENT_TIMESTAMP,
+    last_error = ?,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = ?
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
+          trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
+          last_observed_certificate_pem, last_observed_certificate_sha256,
+          response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
+`
+
+type UpdateEnvironmentObservedCertificateSecretsParams struct {
+	LastObservedCertificatePem    string `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string `json:"last_observed_certificate_sha256"`
+	LastError                     string `json:"last_error"`
+	ID                            int64  `json:"id"`
+}
+
+type UpdateEnvironmentObservedCertificateSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) UpdateEnvironmentObservedCertificateSecrets(ctx context.Context, arg UpdateEnvironmentObservedCertificateSecretsParams) (UpdateEnvironmentObservedCertificateSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updateEnvironmentObservedCertificateSecrets,
+		arg.LastObservedCertificatePem,
+		arg.LastObservedCertificateSha256,
+		arg.LastError,
+		arg.ID,
+	)
+	var i UpdateEnvironmentObservedCertificateSecretsRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.ManagementUrl,
+		&i.Transport,
+		&i.AgentID,
+		&i.Column6,
+		&i.TrustedCertificatePem,
+		&i.TrustedCertificateSha256,
+		&i.TrustedCertificateSubject,
+		&i.TrustedCertificateNotAfter,
+		&i.LastObservedCertificatePem,
+		&i.LastObservedCertificateSha256,
+		&i.ResponseHeaderTimeoutMillis,
+		&i.Enabled,
+		&i.LastCheckedAt,
+		&i.LastError,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateEnvironmentSecrets = `-- name: UpdateEnvironmentSecrets :one
+UPDATE environments
+SET name = ?1,
+    management_url = ?2,
+    transport = ?3,
+    agent_id = ?4,
+    access_token = secret_seal('environments.access_token',id,CAST(?5 AS TEXT)),
+    response_header_timeout_millis = ?6,
+    enabled = ?7,
+    updated_at = CURRENT_TIMESTAMP
+WHERE id = ?8
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
+          trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
+          last_observed_certificate_pem, last_observed_certificate_sha256,
+          response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
+`
+
+type UpdateEnvironmentSecretsParams struct {
 	Name                        string        `json:"name"`
 	ManagementUrl               string        `json:"management_url"`
 	Transport                   string        `json:"transport"`
@@ -7747,8 +8326,29 @@ type UpdateEnvironmentParams struct {
 	ID                          int64         `json:"id"`
 }
 
-func (q *Queries) UpdateEnvironment(ctx context.Context, arg UpdateEnvironmentParams) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, updateEnvironment,
+type UpdateEnvironmentSecretsRow struct {
+	ID                            int64         `json:"id"`
+	Name                          string        `json:"name"`
+	ManagementUrl                 string        `json:"management_url"`
+	Transport                     string        `json:"transport"`
+	AgentID                       sql.NullInt64 `json:"agent_id"`
+	Column6                       string        `json:"column_6"`
+	TrustedCertificatePem         string        `json:"trusted_certificate_pem"`
+	TrustedCertificateSha256      string        `json:"trusted_certificate_sha256"`
+	TrustedCertificateSubject     string        `json:"trusted_certificate_subject"`
+	TrustedCertificateNotAfter    sql.NullTime  `json:"trusted_certificate_not_after"`
+	LastObservedCertificatePem    string        `json:"last_observed_certificate_pem"`
+	LastObservedCertificateSha256 string        `json:"last_observed_certificate_sha256"`
+	ResponseHeaderTimeoutMillis   int64         `json:"response_header_timeout_millis"`
+	Enabled                       int64         `json:"enabled"`
+	LastCheckedAt                 sql.NullTime  `json:"last_checked_at"`
+	LastError                     string        `json:"last_error"`
+	CreatedAt                     time.Time     `json:"created_at"`
+	UpdatedAt                     time.Time     `json:"updated_at"`
+}
+
+func (q *Queries) UpdateEnvironmentSecrets(ctx context.Context, arg UpdateEnvironmentSecretsParams) (UpdateEnvironmentSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updateEnvironmentSecrets,
 		arg.Name,
 		arg.ManagementUrl,
 		arg.Transport,
@@ -7758,109 +8358,14 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, arg UpdateEnvironmentPa
 		arg.Enabled,
 		arg.ID,
 	)
-	var i Environment
+	var i UpdateEnvironmentSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ManagementUrl,
 		&i.Transport,
 		&i.AgentID,
-		&i.AccessToken,
-		&i.TrustedCertificatePem,
-		&i.TrustedCertificateSha256,
-		&i.TrustedCertificateSubject,
-		&i.TrustedCertificateNotAfter,
-		&i.LastObservedCertificatePem,
-		&i.LastObservedCertificateSha256,
-		&i.ResponseHeaderTimeoutMillis,
-		&i.Enabled,
-		&i.LastCheckedAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const updateEnvironmentCheckResult = `-- name: UpdateEnvironmentCheckResult :one
-UPDATE environments
-SET last_checked_at = CURRENT_TIMESTAMP,
-    last_error = ?,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
-          trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
-          last_observed_certificate_pem, last_observed_certificate_sha256,
-          response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
-`
-
-type UpdateEnvironmentCheckResultParams struct {
-	LastError string `json:"last_error"`
-	ID        int64  `json:"id"`
-}
-
-func (q *Queries) UpdateEnvironmentCheckResult(ctx context.Context, arg UpdateEnvironmentCheckResultParams) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, updateEnvironmentCheckResult, arg.LastError, arg.ID)
-	var i Environment
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.ManagementUrl,
-		&i.Transport,
-		&i.AgentID,
-		&i.AccessToken,
-		&i.TrustedCertificatePem,
-		&i.TrustedCertificateSha256,
-		&i.TrustedCertificateSubject,
-		&i.TrustedCertificateNotAfter,
-		&i.LastObservedCertificatePem,
-		&i.LastObservedCertificateSha256,
-		&i.ResponseHeaderTimeoutMillis,
-		&i.Enabled,
-		&i.LastCheckedAt,
-		&i.LastError,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const updateEnvironmentObservedCertificate = `-- name: UpdateEnvironmentObservedCertificate :one
-UPDATE environments
-SET last_observed_certificate_pem = ?,
-    last_observed_certificate_sha256 = ?,
-    last_checked_at = CURRENT_TIMESTAMP,
-    last_error = ?,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
-          trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
-          last_observed_certificate_pem, last_observed_certificate_sha256,
-          response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
-`
-
-type UpdateEnvironmentObservedCertificateParams struct {
-	LastObservedCertificatePem    string `json:"last_observed_certificate_pem"`
-	LastObservedCertificateSha256 string `json:"last_observed_certificate_sha256"`
-	LastError                     string `json:"last_error"`
-	ID                            int64  `json:"id"`
-}
-
-func (q *Queries) UpdateEnvironmentObservedCertificate(ctx context.Context, arg UpdateEnvironmentObservedCertificateParams) (Environment, error) {
-	row := q.db.QueryRowContext(ctx, updateEnvironmentObservedCertificate,
-		arg.LastObservedCertificatePem,
-		arg.LastObservedCertificateSha256,
-		arg.LastError,
-		arg.ID,
-	)
-	var i Environment
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.ManagementUrl,
-		&i.Transport,
-		&i.AgentID,
-		&i.AccessToken,
+		&i.Column6,
 		&i.TrustedCertificatePem,
 		&i.TrustedCertificateSha256,
 		&i.TrustedCertificateSubject,
@@ -8192,31 +8697,45 @@ func (q *Queries) UpdatePublicCacheSettings(ctx context.Context, arg UpdatePubli
 	return i, err
 }
 
-const updatePublicGeoIpSettings = `-- name: UpdatePublicGeoIpSettings :one
+const updatePublicGeoIpSettingsSecrets = `-- name: UpdatePublicGeoIpSettingsSecrets :one
 UPDATE public_geo_ip_settings
-SET enabled = ?,
-    maxmind_account_id = ?,
-    maxmind_license_key = ?,
+SET enabled = ?1,
+    maxmind_account_id = ?2,
+    maxmind_license_key = secret_seal('public_geo_ip_settings.maxmind_license_key',id,CAST(?3 AS TEXT)),
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 `
 
-type UpdatePublicGeoIpSettingsParams struct {
+type UpdatePublicGeoIpSettingsSecretsParams struct {
 	Enabled           int64  `json:"enabled"`
 	MaxmindAccountID  string `json:"maxmind_account_id"`
 	MaxmindLicenseKey string `json:"maxmind_license_key"`
 }
 
-func (q *Queries) UpdatePublicGeoIpSettings(ctx context.Context, arg UpdatePublicGeoIpSettingsParams) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, updatePublicGeoIpSettings, arg.Enabled, arg.MaxmindAccountID, arg.MaxmindLicenseKey)
-	var i PublicGeoIpSetting
+type UpdatePublicGeoIpSettingsSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	Column4             string       `json:"column_4"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) UpdatePublicGeoIpSettingsSecrets(ctx context.Context, arg UpdatePublicGeoIpSettingsSecretsParams) (UpdatePublicGeoIpSettingsSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updatePublicGeoIpSettingsSecrets, arg.Enabled, arg.MaxmindAccountID, arg.MaxmindLicenseKey)
+	var i UpdatePublicGeoIpSettingsSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
 		&i.MaxmindAccountID,
-		&i.MaxmindLicenseKey,
+		&i.Column4,
 		&i.DatabaseType,
 		&i.DatabaseBuildAt,
 		&i.LastUpdateAttemptAt,
@@ -8583,49 +9102,49 @@ func (q *Queries) UpdatePublicRouteHostPatternBySite(ctx context.Context, arg Up
 	return err
 }
 
-const updatePublicRouteTarget = `-- name: UpdatePublicRouteTarget :one
+const updatePublicRouteTargetSecrets = `-- name: UpdatePublicRouteTargetSecrets :one
 UPDATE public_route_targets
-SET route_id = ?,
-    name = ?,
-    position = ?,
-    priority_group = ?,
-    weight = ?,
-    enabled = ?,
-    target_type = ?,
-    url = ?,
-    transport = ?,
-    agent_selector_json = ?,
-    agent_load_balancing = ?,
-    tls_skip_verify = ?,
-    upstream_basic_auth_enabled = ?,
-    upstream_basic_auth_username = ?,
-    upstream_basic_auth_password = ?,
-    upstream_response_header_timeout_millis = ?,
-    health_check_enabled = ?,
-    health_check_method = ?,
-    health_check_path = ?,
-    health_check_interval_millis = ?,
-    health_check_timeout_millis = ?,
-    health_check_healthy_threshold = ?,
-    health_check_unhealthy_threshold = ?,
-    health_check_expected_status_min = ?,
-    health_check_expected_status_max = ?,
-    static_status_code = ?,
-    static_response_body = ?,
-    static_response_body_mode = ?,
-    static_response_template_id = ?, destination_policy_json = ?,
+SET route_id = ?1,
+    name = ?2,
+    position = ?3,
+    priority_group = ?4,
+    weight = ?5,
+    enabled = ?6,
+    target_type = ?7,
+    url = ?8,
+    transport = ?9,
+    agent_selector_json = ?10,
+    agent_load_balancing = ?11,
+    tls_skip_verify = ?12,
+    upstream_basic_auth_enabled = ?13,
+    upstream_basic_auth_username = ?14,
+    upstream_basic_auth_password = secret_seal('public_route_targets.upstream_basic_auth_password',id,CAST(?15 AS TEXT)),
+    upstream_response_header_timeout_millis = ?16,
+    health_check_enabled = ?17,
+    health_check_method = ?18,
+    health_check_path = ?19,
+    health_check_interval_millis = ?20,
+    health_check_timeout_millis = ?21,
+    health_check_healthy_threshold = ?22,
+    health_check_unhealthy_threshold = ?23,
+    health_check_expected_status_min = ?24,
+    health_check_expected_status_max = ?25,
+    static_status_code = ?26,
+    static_response_body = ?27,
+    static_response_body_mode = ?28,
+    static_response_template_id = ?29, destination_policy_json = ?30,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
+WHERE id = ?31
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
           agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-          upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+          upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
           static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 `
 
-type UpdatePublicRouteTargetParams struct {
+type UpdatePublicRouteTargetSecretsParams struct {
 	RouteID                             int64         `json:"route_id"`
 	Name                                string        `json:"name"`
 	Position                            int64         `json:"position"`
@@ -8659,8 +9178,44 @@ type UpdatePublicRouteTargetParams struct {
 	ID                                  int64         `json:"id"`
 }
 
-func (q *Queries) UpdatePublicRouteTarget(ctx context.Context, arg UpdatePublicRouteTargetParams) (PublicRouteTarget, error) {
-	row := q.db.QueryRowContext(ctx, updatePublicRouteTarget,
+type UpdatePublicRouteTargetSecretsRow struct {
+	ID                                  int64         `json:"id"`
+	RouteID                             int64         `json:"route_id"`
+	Name                                string        `json:"name"`
+	Position                            int64         `json:"position"`
+	PriorityGroup                       int64         `json:"priority_group"`
+	Weight                              int64         `json:"weight"`
+	Enabled                             int64         `json:"enabled"`
+	TargetType                          string        `json:"target_type"`
+	Url                                 string        `json:"url"`
+	Transport                           string        `json:"transport"`
+	AgentSelectorJson                   string        `json:"agent_selector_json"`
+	AgentLoadBalancing                  string        `json:"agent_load_balancing"`
+	TlsSkipVerify                       int64         `json:"tls_skip_verify"`
+	UpstreamBasicAuthEnabled            int64         `json:"upstream_basic_auth_enabled"`
+	UpstreamBasicAuthUsername           string        `json:"upstream_basic_auth_username"`
+	Column16                            string        `json:"column_16"`
+	UpstreamResponseHeaderTimeoutMillis int64         `json:"upstream_response_header_timeout_millis"`
+	HealthCheckEnabled                  int64         `json:"health_check_enabled"`
+	HealthCheckMethod                   string        `json:"health_check_method"`
+	HealthCheckPath                     string        `json:"health_check_path"`
+	HealthCheckIntervalMillis           int64         `json:"health_check_interval_millis"`
+	HealthCheckTimeoutMillis            int64         `json:"health_check_timeout_millis"`
+	HealthCheckHealthyThreshold         int64         `json:"health_check_healthy_threshold"`
+	HealthCheckUnhealthyThreshold       int64         `json:"health_check_unhealthy_threshold"`
+	HealthCheckExpectedStatusMin        int64         `json:"health_check_expected_status_min"`
+	HealthCheckExpectedStatusMax        int64         `json:"health_check_expected_status_max"`
+	StaticStatusCode                    int64         `json:"static_status_code"`
+	StaticResponseBody                  string        `json:"static_response_body"`
+	StaticResponseBodyMode              string        `json:"static_response_body_mode"`
+	StaticResponseTemplateID            sql.NullInt64 `json:"static_response_template_id"`
+	CreatedAt                           time.Time     `json:"created_at"`
+	UpdatedAt                           time.Time     `json:"updated_at"`
+	DestinationPolicyJson               string        `json:"destination_policy_json"`
+}
+
+func (q *Queries) UpdatePublicRouteTargetSecrets(ctx context.Context, arg UpdatePublicRouteTargetSecretsParams) (UpdatePublicRouteTargetSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updatePublicRouteTargetSecrets,
 		arg.RouteID,
 		arg.Name,
 		arg.Position,
@@ -8693,7 +9248,7 @@ func (q *Queries) UpdatePublicRouteTarget(ctx context.Context, arg UpdatePublicR
 		arg.DestinationPolicyJson,
 		arg.ID,
 	)
-	var i PublicRouteTarget
+	var i UpdatePublicRouteTargetSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.RouteID,
@@ -8710,7 +9265,7 @@ func (q *Queries) UpdatePublicRouteTarget(ctx context.Context, arg UpdatePublicR
 		&i.TlsSkipVerify,
 		&i.UpstreamBasicAuthEnabled,
 		&i.UpstreamBasicAuthUsername,
-		&i.UpstreamBasicAuthPassword,
+		&i.Column16,
 		&i.UpstreamResponseHeaderTimeoutMillis,
 		&i.HealthCheckEnabled,
 		&i.HealthCheckMethod,
@@ -9022,14 +9577,14 @@ func (q *Queries) UpdatePublicTlsCertificateStatus(ctx context.Context, arg Upda
 	return i, err
 }
 
-const updatePublicTlsDnsCredential = `-- name: UpdatePublicTlsDnsCredential :one
+const updatePublicTlsDnsCredentialSecrets = `-- name: UpdatePublicTlsDnsCredentialSecrets :one
 UPDATE public_tls_dns_credentials
-SET name = ?, provider = ?, cloudflare_zone_id = ?, api_token = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+SET name = ?1, provider = ?2, cloudflare_zone_id = ?3, api_token = secret_seal('public_tls_dns_credentials.api_token',id,CAST(?4 AS TEXT)), enabled = ?5, updated_at = CURRENT_TIMESTAMP
+WHERE id = ?6
+RETURNING id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 `
 
-type UpdatePublicTlsDnsCredentialParams struct {
+type UpdatePublicTlsDnsCredentialSecretsParams struct {
 	Name             string `json:"name"`
 	Provider         string `json:"provider"`
 	CloudflareZoneID string `json:"cloudflare_zone_id"`
@@ -9038,8 +9593,19 @@ type UpdatePublicTlsDnsCredentialParams struct {
 	ID               int64  `json:"id"`
 }
 
-func (q *Queries) UpdatePublicTlsDnsCredential(ctx context.Context, arg UpdatePublicTlsDnsCredentialParams) (PublicTlsDnsCredential, error) {
-	row := q.db.QueryRowContext(ctx, updatePublicTlsDnsCredential,
+type UpdatePublicTlsDnsCredentialSecretsRow struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Provider         string    `json:"provider"`
+	CloudflareZoneID string    `json:"cloudflare_zone_id"`
+	Column5          string    `json:"column_5"`
+	Enabled          int64     `json:"enabled"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdatePublicTlsDnsCredentialSecrets(ctx context.Context, arg UpdatePublicTlsDnsCredentialSecretsParams) (UpdatePublicTlsDnsCredentialSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updatePublicTlsDnsCredentialSecrets,
 		arg.Name,
 		arg.Provider,
 		arg.CloudflareZoneID,
@@ -9047,13 +9613,13 @@ func (q *Queries) UpdatePublicTlsDnsCredential(ctx context.Context, arg UpdatePu
 		arg.Enabled,
 		arg.ID,
 	)
-	var i PublicTlsDnsCredential
+	var i UpdatePublicTlsDnsCredentialSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.Provider,
 		&i.CloudflareZoneID,
-		&i.ApiToken,
+		&i.Column5,
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -9183,19 +9749,19 @@ func (q *Queries) UpdatePublicTrustedProxySource(ctx context.Context, arg Update
 	return i, err
 }
 
-const updatePublicWafCaptchaProvider = `-- name: UpdatePublicWafCaptchaProvider :one
+const updatePublicWafCaptchaProviderSecrets = `-- name: UpdatePublicWafCaptchaProviderSecrets :one
 UPDATE public_waf_captcha_providers
-SET name = ?,
-    provider_type = ?,
-    site_key = ?,
-    secret_key = ?,
-    enabled = ?,
+SET name = ?1,
+    provider_type = ?2,
+    site_key = ?3,
+    secret_key = secret_seal('public_waf_captcha_providers.secret_key',id,CAST(?4 AS TEXT)),
+    enabled = ?5,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+WHERE id = ?6
+RETURNING id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 `
 
-type UpdatePublicWafCaptchaProviderParams struct {
+type UpdatePublicWafCaptchaProviderSecretsParams struct {
 	Name         string `json:"name"`
 	ProviderType string `json:"provider_type"`
 	SiteKey      string `json:"site_key"`
@@ -9204,8 +9770,19 @@ type UpdatePublicWafCaptchaProviderParams struct {
 	ID           int64  `json:"id"`
 }
 
-func (q *Queries) UpdatePublicWafCaptchaProvider(ctx context.Context, arg UpdatePublicWafCaptchaProviderParams) (PublicWafCaptchaProvider, error) {
-	row := q.db.QueryRowContext(ctx, updatePublicWafCaptchaProvider,
+type UpdatePublicWafCaptchaProviderSecretsRow struct {
+	ID           int64     `json:"id"`
+	Name         string    `json:"name"`
+	ProviderType string    `json:"provider_type"`
+	SiteKey      string    `json:"site_key"`
+	Column5      string    `json:"column_5"`
+	Enabled      int64     `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdatePublicWafCaptchaProviderSecrets(ctx context.Context, arg UpdatePublicWafCaptchaProviderSecretsParams) (UpdatePublicWafCaptchaProviderSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, updatePublicWafCaptchaProviderSecrets,
 		arg.Name,
 		arg.ProviderType,
 		arg.SiteKey,
@@ -9213,13 +9790,13 @@ func (q *Queries) UpdatePublicWafCaptchaProvider(ctx context.Context, arg Update
 		arg.Enabled,
 		arg.ID,
 	)
-	var i PublicWafCaptchaProvider
+	var i UpdatePublicWafCaptchaProviderSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
 		&i.ProviderType,
 		&i.SiteKey,
-		&i.SecretKey,
+		&i.Column5,
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -9924,22 +10501,36 @@ func (q *Queries) UpsertPublicCacheSettingsDefaults(ctx context.Context) (Public
 	return i, err
 }
 
-const upsertPublicGeoIpSettingsDefaults = `-- name: UpsertPublicGeoIpSettingsDefaults :one
+const upsertPublicGeoIpSettingsDefaultsSecrets = `-- name: UpsertPublicGeoIpSettingsDefaultsSecrets :one
 INSERT INTO public_geo_ip_settings (id)
 VALUES (1)
 ON CONFLICT(id) DO UPDATE SET updated_at = public_geo_ip_settings.updated_at
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 `
 
-func (q *Queries) UpsertPublicGeoIpSettingsDefaults(ctx context.Context) (PublicGeoIpSetting, error) {
-	row := q.db.QueryRowContext(ctx, upsertPublicGeoIpSettingsDefaults)
-	var i PublicGeoIpSetting
+type UpsertPublicGeoIpSettingsDefaultsSecretsRow struct {
+	ID                  int64        `json:"id"`
+	Enabled             int64        `json:"enabled"`
+	MaxmindAccountID    string       `json:"maxmind_account_id"`
+	Column4             string       `json:"column_4"`
+	DatabaseType        string       `json:"database_type"`
+	DatabaseBuildAt     sql.NullTime `json:"database_build_at"`
+	LastUpdateAttemptAt sql.NullTime `json:"last_update_attempt_at"`
+	LastUpdateSuccessAt sql.NullTime `json:"last_update_success_at"`
+	LastUpdateError     string       `json:"last_update_error"`
+	CreatedAt           time.Time    `json:"created_at"`
+	UpdatedAt           time.Time    `json:"updated_at"`
+}
+
+func (q *Queries) UpsertPublicGeoIpSettingsDefaultsSecrets(ctx context.Context) (UpsertPublicGeoIpSettingsDefaultsSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, upsertPublicGeoIpSettingsDefaultsSecrets)
+	var i UpsertPublicGeoIpSettingsDefaultsSecretsRow
 	err := row.Scan(
 		&i.ID,
 		&i.Enabled,
 		&i.MaxmindAccountID,
-		&i.MaxmindLicenseKey,
+		&i.Column4,
 		&i.DatabaseType,
 		&i.DatabaseBuildAt,
 		&i.LastUpdateAttemptAt,
@@ -9951,21 +10542,28 @@ func (q *Queries) UpsertPublicGeoIpSettingsDefaults(ctx context.Context) (Public
 	return i, err
 }
 
-const upsertPublicWafSettings = `-- name: UpsertPublicWafSettings :one
+const upsertPublicWafSettingsSecrets = `-- name: UpsertPublicWafSettingsSecrets :one
 INSERT INTO public_waf_settings (id, cookie_signing_secret)
-VALUES (1, ?)
+VALUES (1, secret_seal('public_waf_settings.cookie_signing_secret', 1, CAST(?1 AS TEXT)))
 ON CONFLICT(id) DO UPDATE SET
     cookie_signing_secret = public_waf_settings.cookie_signing_secret,
     updated_at = public_waf_settings.updated_at
-RETURNING id, cookie_signing_secret, created_at, updated_at
+RETURNING id, CAST(secret_open('public_waf_settings.cookie_signing_secret',id,cookie_signing_secret) AS TEXT) AS cookie_signing_secret, created_at, updated_at
 `
 
-func (q *Queries) UpsertPublicWafSettings(ctx context.Context, cookieSigningSecret string) (PublicWafSetting, error) {
-	row := q.db.QueryRowContext(ctx, upsertPublicWafSettings, cookieSigningSecret)
-	var i PublicWafSetting
+type UpsertPublicWafSettingsSecretsRow struct {
+	ID        int64     `json:"id"`
+	Column2   string    `json:"column_2"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpsertPublicWafSettingsSecrets(ctx context.Context, cookieSigningSecret string) (UpsertPublicWafSettingsSecretsRow, error) {
+	row := q.db.QueryRowContext(ctx, upsertPublicWafSettingsSecrets, cookieSigningSecret)
+	var i UpsertPublicWafSettingsSecretsRow
 	err := row.Scan(
 		&i.ID,
-		&i.CookieSigningSecret,
+		&i.Column2,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

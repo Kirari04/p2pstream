@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"sort"
 	"strconv"
@@ -125,6 +126,8 @@ type publicWafRuleConfig struct {
 	BlockResponseBodyMode       string
 	BlockResponseTemplateID     int64
 	CaptchaPageTemplateID       int64
+	captchaPage                 *template.Template
+	waitingRoomPage             *template.Template
 	CaptchaPageTemplateBody     string
 	WaitingRoomPageTemplateID   int64
 	WaitingRoomPageTemplateBody string
@@ -191,7 +194,9 @@ type publicWAF struct {
 
 type publicWafRuleRuntime struct {
 	fingerprint       string
-	requestHits       []time.Time
+	requestBuckets    [300]int64
+	requestTick       int64
+	requestCount      int64
 	baselineRPS       float64
 	pressureStartedAt time.Time
 	quietStartedAt    time.Time
@@ -347,7 +352,7 @@ func (w *publicWAF) evaluate(snap *publicProxySnapshot, listener publicListenerC
 		switch rule.Action {
 		case publicWafActionCaptcha:
 			if w.validRuleCookieLocked(r, rule, listener, publicWafCaptchaCookieKind, now) {
-				return publicWafDecision{}, true
+				continue
 			}
 			provider, ok := snap.WafCaptchaProviders[rule.CaptchaProviderID]
 			if !ok || !provider.Enabled {
@@ -381,7 +386,10 @@ func (w *publicWAF) evaluate(snap *publicProxySnapshot, listener publicListenerC
 			runtime := w.runtimeLocked(rule)
 			decision, allowed := runtime.waitingRoom.evaluateLocked(w, rule, listener, r, now, automaticActive)
 			w.mu.Unlock()
-			return publicWafDecisionWithGeo(decision, rule.GeoRestriction, geoCountryCode, geoCountryKnown), allowed
+			if allowed {
+				continue
+			}
+			return publicWafDecisionWithGeo(decision, rule.GeoRestriction, geoCountryCode, geoCountryKnown), false
 		default:
 			return publicWafDecisionWithGeo(publicWafDecision{
 				Rule:            rule,
@@ -488,17 +496,24 @@ func (runtime *publicWafRuleRuntime) recordAndRate(rule publicWafRuleConfig, now
 	if window <= 0 {
 		window = defaultWafTriggerRequestWindow
 	}
-	cutoff := now.Add(-window)
-	keepAt := 0
-	for keepAt < len(runtime.requestHits) && runtime.requestHits[keepAt].Before(cutoff) {
-		keepAt++
+	// Split the configured window into 300 rolling counters. Work is
+	// independent of request volume, even after a long idle period.
+	width := (window + 299) / 300
+	tick := max(runtime.requestTick, now.UnixNano()/int64(width))
+	if tick-runtime.requestTick >= int64(len(runtime.requestBuckets)) {
+		clear(runtime.requestBuckets[:])
+		runtime.requestCount = 0
+		runtime.requestTick = tick
 	}
-	if keepAt > 0 {
-		copy(runtime.requestHits, runtime.requestHits[keepAt:])
-		runtime.requestHits = runtime.requestHits[:len(runtime.requestHits)-keepAt]
+	for runtime.requestTick < tick {
+		runtime.requestTick++
+		slot := runtime.requestTick % int64(len(runtime.requestBuckets))
+		runtime.requestCount -= runtime.requestBuckets[slot]
+		runtime.requestBuckets[slot] = 0
 	}
-	runtime.requestHits = append(runtime.requestHits, now)
-	return float64(len(runtime.requestHits)) / window.Seconds()
+	runtime.requestBuckets[tick%int64(len(runtime.requestBuckets))]++
+	runtime.requestCount++
+	return float64(runtime.requestCount) / window.Seconds()
 }
 
 func (w *publicWAF) serverCPUPercentLocked(now time.Time) float64 {

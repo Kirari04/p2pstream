@@ -400,6 +400,7 @@ func snapshotFromPublicRows(rows publicConfigRows) (*publicProxySnapshot, error)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	snap := &publicProxySnapshot{
+		gatewayCookies:         make(map[string]bool),
 		AccessProviders:        make(map[int64]publicAccessProviderConfig),
 		AccessPolicies:         make(map[int64]publicAccessPolicyConfig),
 		RouteTargets:           make(map[int64]publicRouteTargetConfig),
@@ -427,6 +428,8 @@ func snapshotFromPublicRows(rows publicConfigRows) (*publicProxySnapshot, error)
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("access provider %q is invalid: %w", row.Name, err))
 		}
 		snap.AccessProviders[provider.ID] = provider
+		snap.gatewayCookies[publicAccessSessionCookieNameForProvider(provider)] = true
+		snap.gatewayCookies[publicAccessCSRFCookieNameForProvider(provider)] = true
 	}
 	for _, row := range rows.AccessUsers {
 		user, err := publicAccessUserRowToConfig(row)
@@ -726,6 +729,14 @@ func snapshotFromPublicRows(rows publicConfigRows) (*publicProxySnapshot, error)
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("WAF rule %q has invalid waiting-room page template: %w", row.Name, err))
 		}
 		rule.BlockResponseBody = blockBody
+		rule.captchaPage, err = compileWafPage(captchaTemplate)
+		if err != nil {
+			return nil, err
+		}
+		rule.waitingRoomPage, err = compileWafPage(waitingRoomTemplate)
+		if err != nil {
+			return nil, err
+		}
 		rule.CaptchaPageTemplateBody = captchaTemplate
 		rule.WaitingRoomPageTemplateBody = waitingRoomTemplate
 		rule.Fingerprint = publicWafRuleFingerprint(rule)

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -697,8 +698,8 @@ func (a *App) validatePublicTLSDNSCredentialInput(
 		return db.UpdatePublicTlsDnsCredentialParams{}, err
 	}
 	cloudflareZoneID = strings.TrimSpace(cloudflareZoneID)
-	if cloudflareZoneID == "" || strings.ContainsAny(cloudflareZoneID, " /\r\n\t") {
-		return db.UpdatePublicTlsDnsCredentialParams{}, connect.NewError(connect.CodeInvalidArgument, errors.New("Cloudflare zone ID is required"))
+	if _, err := hex.DecodeString(cloudflareZoneID); len(cloudflareZoneID) != 32 || err != nil {
+		return db.UpdatePublicTlsDnsCredentialParams{}, connect.NewError(connect.CodeInvalidArgument, errors.New("Cloudflare zone ID must be 32 hexadecimal characters"))
 	}
 	apiToken = strings.TrimSpace(apiToken)
 	if replaceToken {

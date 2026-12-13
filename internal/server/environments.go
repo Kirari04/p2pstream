@@ -63,7 +63,7 @@ func (a *App) CreateEnvironment(
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
-	input, err := a.validateEnvironmentInput(ctx, req.Msg.Name, req.Msg.ManagementUrl, req.Msg.Transport, req.Msg.AgentId, req.Msg.AccessToken, req.Msg.ResponseHeaderTimeoutMillis, req.Msg.Enabled, nil)
+	input, err := validateEnvironmentInput(ctx, a.DB.Queries, req.Msg.Name, req.Msg.ManagementUrl, req.Msg.Transport, req.Msg.AgentId, req.Msg.AccessToken, req.Msg.ResponseHeaderTimeoutMillis, req.Msg.Enabled, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -89,15 +89,21 @@ func (a *App) UpdateEnvironment(
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
-	existing, err := a.DB.GetEnvironment(ctx, req.Msg.Id)
+	tx, err := a.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, publicDBError(err)
 	}
-	input, err := a.validateEnvironmentInput(ctx, req.Msg.Name, req.Msg.ManagementUrl, req.Msg.Transport, req.Msg.AgentId, req.Msg.AccessToken, req.Msg.ResponseHeaderTimeoutMillis, req.Msg.Enabled, &existing)
+	defer tx.Rollback()
+	q := a.DB.WithTx(tx)
+	existing, err := q.GetEnvironment(ctx, req.Msg.Id)
+	if err != nil {
+		return nil, publicDBError(err)
+	}
+	input, err := validateEnvironmentInput(ctx, q, req.Msg.Name, req.Msg.ManagementUrl, req.Msg.Transport, req.Msg.AgentId, req.Msg.AccessToken, req.Msg.ResponseHeaderTimeoutMillis, req.Msg.Enabled, &existing)
 	if err != nil {
 		return nil, err
 	}
-	row, err := a.DB.UpdateEnvironment(ctx, db.UpdateEnvironmentParams{
+	row, err := q.UpdateEnvironment(ctx, db.UpdateEnvironmentParams{
 		ID:                          input.ID,
 		Name:                        input.Name,
 		ManagementUrl:               input.ManagementURL,
@@ -111,10 +117,13 @@ func (a *App) UpdateEnvironment(
 		return nil, publicDBError(err)
 	}
 	if row.ManagementUrl != existing.ManagementUrl {
-		row, err = a.DB.ClearEnvironmentTrust(ctx, row.ID)
+		row, err = q.ClearEnvironmentTrust(ctx, row.ID)
 		if err != nil {
 			return nil, publicDBError(err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, publicDBError(err)
 	}
 	if a.AgentTransports != nil {
 		a.AgentTransports.closeEnvironment(req.Msg.Id)
@@ -182,7 +191,13 @@ func (a *App) TrustEnvironmentCertificate(
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
-	row, err := a.DB.GetEnvironment(ctx, req.Msg.Id)
+	tx, err := a.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, publicDBError(err)
+	}
+	defer tx.Rollback()
+	q := a.DB.WithTx(tx)
+	row, err := q.GetEnvironment(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, publicDBError(err)
 	}
@@ -196,15 +211,23 @@ func (a *App) TrustEnvironmentCertificate(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	}
+	if normalizeEnvironmentCertificateFingerprint(certificateSHA256Fingerprint(cert)) != normalizeEnvironmentCertificateFingerprint(req.Msg.Sha256Fingerprint) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("certificate fingerprint mismatch"))
+	}
 	if err := verifyEnvironmentCertificateForURL(cert, row.ManagementUrl); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	}
-	updated, err := a.DB.TrustEnvironmentCertificate(ctx, db.TrustEnvironmentCertificateParams{
+	updated, err := q.TrustEnvironmentCertificate(ctx, db.TrustEnvironmentCertificateParams{
+		TrustedCertificatePem: row.LastObservedCertificatePem, TrustedCertificateSha256: row.LastObservedCertificateSha256,
+		LastObservedCertificateSha256: row.LastObservedCertificateSha256, ManagementUrl: row.ManagementUrl,
 		TrustedCertificateSubject:  cert.Subject.String(),
 		TrustedCertificateNotAfter: sql.NullTime{Time: cert.NotAfter, Valid: true},
 		ID:                         row.ID,
 	})
 	if err != nil {
+		return nil, publicDBError(err)
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, publicDBError(err)
 	}
 	if a.AgentTransports != nil {
@@ -250,7 +273,7 @@ func (a *App) TestEnvironment(
 	}), nil
 }
 
-func (a *App) validateEnvironmentInput(ctx context.Context, name string, rawURL string, transport p2pstreamv1.EnvironmentTransport, agentID int64, accessToken string, timeoutMillis int64, enabled bool, existing *db.Environment) (environmentMutationInput, error) {
+func validateEnvironmentInput(ctx context.Context, q *db.Queries, name string, rawURL string, transport p2pstreamv1.EnvironmentTransport, agentID int64, accessToken string, timeoutMillis int64, enabled bool, existing *db.Environment) (environmentMutationInput, error) {
 	name, err := validateAgentName(name)
 	if err != nil {
 		return environmentMutationInput{}, err
@@ -268,7 +291,7 @@ func (a *App) validateEnvironmentInput(ctx context.Context, name string, rawURL 
 		if agentID <= 0 {
 			return environmentMutationInput{}, connect.NewError(connect.CodeInvalidArgument, errors.New("agent transport requires a local agent"))
 		}
-		if _, err := a.DB.GetAgent(ctx, agentID); err != nil {
+		if _, err := q.GetAgent(ctx, agentID); err != nil {
 			return environmentMutationInput{}, publicDBError(err)
 		}
 		agentRef = sql.NullInt64{Int64: agentID, Valid: true}
@@ -277,6 +300,11 @@ func (a *App) validateEnvironmentInput(ctx context.Context, name string, rawURL 
 	}
 	accessToken = strings.TrimSpace(accessToken)
 	if accessToken == "" && existing != nil {
+		_, oldHost, oldErr := environmentManagementOrigin(existing.ManagementUrl)
+		_, newHost, newErr := environmentManagementOrigin(managementURL)
+		if oldErr != nil || newErr != nil || !strings.EqualFold(oldHost, newHost) {
+			return environmentMutationInput{}, connect.NewError(connect.CodeInvalidArgument, errors.New("enter an access token for the new management host"))
+		}
 		accessToken = existing.AccessToken
 	}
 	if accessToken == "" {
@@ -316,7 +344,7 @@ func existingEnvironmentID(existing *db.Environment) int64 {
 func validateEnvironmentManagementURL(rawURL string) (string, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil {
 		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("environment management URL must be an absolute HTTPS URL"))
 	}
 	if parsed.Scheme != "https" {

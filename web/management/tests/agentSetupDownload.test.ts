@@ -11,12 +11,12 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const input = {
   managementUrl: "https://remote.example.test:8081",
   agentId: "agent-existing",
-  agentToken: "token' with $(touch SHOULD_NOT_EXIST) and `id`",
+  agentToken: "valid_token-42",
   repository: "Example/p2pstream",
   version: "v1.2.3-staging.84",
 };
 const authority = {
-  updaterEnrollmentToken: "p2puet_'quoted-token",
+  updaterEnrollmentToken: "p2puet_valid-token",
   agentUpdateAuthorityPublicKeyBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
   agentUpdateAuthorityKeyId: "a".repeat(64),
   agentUpdateAuthorityEpoch: 1n,
@@ -103,6 +103,13 @@ exec env -i PATH="$PATH" FIXTURE="$FIXTURE" AGENT_ID="\${FIXTURE_EXISTING_ID:-${
 }
 
 describe("copy-and-paste Linux setup commands", () => {
+  test("rejects unexpected credentials before constructing an installer", () => {
+    const bad = "token' with $(touch SHOULD_NOT_EXIST) and `id`";
+    expect(() => linuxInstallSnippet({ ...input, agentToken: bad })).toThrow();
+    expect(() => linuxInstallSnippet({ ...input, ...authority, enableManagedUpdates: true, updaterEnrollmentToken: bad })).toThrow();
+    expect(() => linuxRotateAgentTokenSnippet({ ...input, agentToken: bad })).toThrow();
+  });
+
   for (const arch of ["amd64", "arm64"]) {
     test(`downloads and verifies ${arch} installer and binary without prompting`, () => {
       const f = fixture({ arch });
@@ -196,7 +203,7 @@ describe("copy-and-paste Linux setup commands", () => {
   test("token rotation only updates credentials and restarts, preserving existing settings and permissions", () => {
     const f = fixture();
     const before = readFileSync(f.environmentPath, "utf8");
-    const token = "new' token with \"quotes\", $LITERAL, `id`, and \\slashes";
+    const token = "new_token-42";
     const result = f.run(linuxRotateAgentTokenSnippet({ agentId: input.agentId, agentToken: token, agentEnvironmentPath: f.environmentPath }));
     expect(result.stderr).toBe("");
     expect(result.exitCode).toBe(0);

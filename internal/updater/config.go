@@ -12,6 +12,7 @@ import (
 var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}/[A-Za-z0-9_.-]{1,64}$`)
 
 type HostConfig struct {
+	PinManagementCA  bool   `json:"pin_management_ca,omitempty"`
 	Repository       string `json:"repository"`
 	ManagementOrigin string `json:"management_origin"`
 	AgentPublicID    string `json:"agent_public_id"`

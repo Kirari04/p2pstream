@@ -438,7 +438,10 @@ func TestWorkerArchivesSupersededActivationReceiptAndCanPollNewGeneration(t *tes
 	if err != nil || !handled {
 		t.Fatalf("superseded activation handling = handled:%v err:%v", handled, err)
 	}
-	for _, path := range []string{f.paths.rootActionReceiptPath(), f.paths.activationReportStatePath()} {
+	if _, err := worker.pendingResult(f.paths.rootActionReceiptPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("receipt still pending")
+	}
+	for _, path := range []string{f.paths.activationReportStatePath()} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("superseded durable result was retained at %s: %v", path, err)
 		}
@@ -474,7 +477,7 @@ func TestWorkerArchivesIdempotentlyAcknowledgedFailureAndCanPollAgain(t *testing
 	if err != nil || !handled {
 		t.Fatalf("idempotent failure acknowledgment = handled:%v err:%v", handled, err)
 	}
-	if _, err := os.Lstat(f.paths.failurePath()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := worker.pendingResult(f.paths.failurePath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("acknowledged durable failure was retained: %v", err)
 	}
 }
@@ -1382,5 +1385,69 @@ func TestRollbackRejectsForgeryAndMakesStaleTargetANoOp(t *testing.T) {
 	var result rollbackRecord
 	if err := strictJSON(data, &result); err != nil || result.Receipt.Receipt.ResultVersion != "v1.1.0" {
 		t.Fatalf("no-op rollback receipt = %+v, %v", result, err)
+	}
+}
+
+func TestRootCommandClaimIsIndependentOfWorkerFile(t *testing.T) {
+	paths := newFixture(t).paths
+	src, dst := paths.readyPath(), paths.activationClaimPath()
+	f, err := os.OpenFile(src, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err = f.WriteString("original"); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(paths.stagingDir(), "alias")
+	if err := os.Link(src, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claimRootActionCommand(src, dst); err == nil {
+		t.Fatal("accepted hard link")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := claimRootActionCommand(src, dst); !ok || err != nil {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	if _, err = f.WriteAt([]byte("modified"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "original" {
+		t.Fatalf("claim changed: %q %v", got, err)
+	}
+}
+
+func TestWorkerPicksUpProtectedResultsFromPreviousVersion(t *testing.T) {
+	f := newFixture(t)
+	w := Worker{Paths: f.paths}
+	for _, path := range []string{f.paths.failurePath(), f.paths.rollbackResultPath(), f.paths.rootActionReceiptPath()} {
+		old := filepath.Join(f.paths.stagingDir(), filepath.Base(path))
+		data := []byte("undelivered")
+		if err := os.WriteFile(old, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := w.pendingResult(path)
+		if os.Geteuid() == 0 {
+			if err != nil || !bytes.Equal(pending, data) {
+				t.Fatalf("protected legacy result: %v", err)
+			}
+			if err := w.ackResult(path, pending); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.pendingResult(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("replayed delivered legacy result")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("accepted a worker-owned legacy result")
+		}
+		if err := os.WriteFile(path, []byte("new"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if current, err := w.pendingResult(path); err != nil || string(current) != "new" {
+			t.Fatalf("did not prefer current result: %v", err)
+		}
 	}
 }

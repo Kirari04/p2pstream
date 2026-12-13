@@ -201,3 +201,9 @@ func replaceAgentDestinationLookup(fn func(context.Context, string) ([]netip.Add
 		agentDestinationLookupIP = previous
 	}
 }
+
+func TestRejectOverbroadMappedDestinationPrefix(t *testing.T) {
+	if _, err := newAgentDestinationPolicy([]string{"::ffff:10.0.0.0/64"}); err == nil {
+		t.Fatal("accepted IPv4-mapped prefix shorter than /96")
+	}
+}

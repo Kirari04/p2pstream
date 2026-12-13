@@ -112,6 +112,9 @@ func parseAgentAllowTarget(raw string) (agentDestinationRule, error) {
 
 	rule := agentDestinationRule{ports: ports}
 	if prefix, err := netip.ParsePrefix(host); err == nil {
+		if prefix.Addr().Is4In6() && prefix.Bits() < 96 {
+			return agentDestinationRule{}, errors.New("mapped IPv4 prefix must be at least /96")
+		}
 		rule.prefix = normalizeAgentDestinationPrefix(prefix)
 		rule.hasPrefix = true
 		return rule, nil
@@ -327,7 +330,7 @@ func normalizeAgentDestinationPrefix(prefix netip.Prefix) netip.Prefix {
 		bits = 32
 	}
 	if bits < 0 {
-		bits = 0
+		return netip.Prefix{}
 	}
 	return netip.PrefixFrom(addr, bits).Masked()
 }

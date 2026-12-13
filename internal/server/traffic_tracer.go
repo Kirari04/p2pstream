@@ -246,6 +246,7 @@ func (t *trafficTracer) publish(event *p2pstreamv1.TrafficTraceEvent) {
 	t.ring = append(t.ring, resp)
 	if len(t.ring) > trafficTraceRingSize {
 		copy(t.ring, t.ring[len(t.ring)-trafficTraceRingSize:])
+		clear(t.ring[trafficTraceRingSize:])
 		t.ring = t.ring[:trafficTraceRingSize]
 	}
 	t.broadcastLocked(resp, 0)

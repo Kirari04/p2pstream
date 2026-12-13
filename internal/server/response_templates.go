@@ -225,11 +225,11 @@ func validatePublicResponseTemplateInput(name string, kind p2pstreamv1.PublicRes
 	if len(body) > limit {
 		return publicResponseTemplateMutationInput{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("template body must be at most %d bytes", limit))
 	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return publicResponseTemplateMutationInput{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("template content type is invalid: %w", err))
+	}
 	if kindString != publicResponseTemplateKindGenericBody {
-		mediaType, _, err := mime.ParseMediaType(contentType)
-		if err != nil {
-			return publicResponseTemplateMutationInput{}, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("template content type is invalid: %w", err))
-		}
 		if !strings.EqualFold(mediaType, "text/html") && !strings.EqualFold(mediaType, "application/xhtml+xml") {
 			return publicResponseTemplateMutationInput{}, connect.NewError(connect.CodeInvalidArgument, errors.New("page templates must use an HTML content type"))
 		}
@@ -570,6 +570,13 @@ func optionalWafPageTemplate(templateID sql.NullInt64, kind string, templates ma
 		return "", fmt.Errorf("response template %q has kind %s, want %s", template.Name, template.Kind, kind)
 	}
 	return template.Body, nil
+}
+
+func compileWafPage(body string) (*htmltemplate.Template, error) {
+	if body == "" {
+		return nil, nil
+	}
+	return htmltemplate.New("waf").Parse(body)
 }
 
 func renderPublicHTMLTemplate(w io.Writer, body string, data map[string]any) error {

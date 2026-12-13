@@ -76,6 +76,7 @@ type Options struct {
 	Name                            string
 	Token                           string
 	ManagementCAFile                string
+	PinManagementCA                 bool
 	ManagementCAPEMBase64           string
 	ManagementTrustFile             string
 	TLSCertFile                     string
@@ -429,6 +430,7 @@ type managementTrustStore struct {
 	mu             sync.RWMutex
 	managementHost string
 	allowUpdates   bool
+	pinCA          bool
 	persistFile    string
 	bundlePEM      string
 	status         p2pstreamv1.ManagementTrustStatus
@@ -445,6 +447,7 @@ func newManagementTrustStore(opts Options) (*managementTrustStore, error) {
 	store := &managementTrustStore{
 		managementHost: parsed.Hostname(),
 		allowUpdates:   parsed.Scheme == "https",
+		pinCA:          opts.PinManagementCA,
 		persistFile:    strings.TrimSpace(opts.ManagementTrustFile),
 		status: p2pstreamv1.ManagementTrustStatus{
 			State:        p2pstreamv1.ManagementTrustInstallState_MANAGEMENT_TRUST_INSTALL_STATE_READY,
@@ -498,7 +501,7 @@ func newManagementTrustStore(opts Options) (*managementTrustStore, error) {
 		validatedBundles = append(validatedBundles, normalized)
 	}
 	store.bundlePEM = normalizeAgentCertificateBundle(validatedBundles...)
-	roots, err := managementRootPool(store.bundlePEM)
+	roots, err := managementRootPool(store.bundlePEM, store.pinCA)
 	if err != nil {
 		return nil, err
 	}
@@ -573,12 +576,19 @@ func validateAgentCABundle(bundle string) (string, error) {
 	return normalizeAgentCertificateBundle(normalized.String()), nil
 }
 
-func managementRootPool(customPEM string) (*x509.CertPool, error) {
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		roots = x509.NewCertPool()
+func managementRootPool(customPEM string, pinCA bool) (*x509.CertPool, error) {
+	if customPEM == "" {
+		return x509.SystemCertPool()
 	}
-	if customPEM != "" && !roots.AppendCertsFromPEM([]byte(customPEM)) {
+	// Environments installed before pinning supported both system roots
+	// and a private CA, including while rolling between issuers.
+	roots := x509.NewCertPool()
+	if !pinCA {
+		if system, err := x509.SystemCertPool(); err == nil {
+			roots = system
+		}
+	}
+	if !roots.AppendCertsFromPEM([]byte(customPEM)) {
 		return nil, errors.New("management trust bundle contains no PEM certificates")
 	}
 	return roots, nil
@@ -740,7 +750,7 @@ func (s *managementTrustStore) apply(update *p2pstreamv1.ManagementTrustUpdate) 
 		}
 		return s.fail(p2pstreamv1.ManagementTrustErrorCode_MANAGEMENT_TRUST_ERROR_CODE_RELOAD_FAILED, err)
 	}
-	roots, err := managementRootPool(normalized)
+	roots, err := managementRootPool(normalized, s.pinCA)
 	if err != nil {
 		return s.fail(p2pstreamv1.ManagementTrustErrorCode_MANAGEMENT_TRUST_ERROR_CODE_RELOAD_FAILED, err)
 	}

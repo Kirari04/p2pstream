@@ -17,7 +17,7 @@ type failureRecord struct {
 	Detail       string `json:"detail"`
 }
 
-func (p Paths) failurePath() string { return filepath.Join(p.stagingDir(), "failure.json") }
+func (p Paths) failurePath() string { return filepath.Join(p.StateDir, "failure.json") }
 func (p Paths) lastActivatorErrorPath() string {
 	return filepath.Join(p.rootStateDir(), "last-error.json")
 }
@@ -84,7 +84,7 @@ func QuarantineActivationFailure(paths Paths, cause error, action agentupdateaut
 }
 
 func (w *Worker) reportFailure(ctx context.Context) (bool, error) {
-	data, err := readRegularNoFollow(w.Paths.failurePath(), 64<<10)
+	data, err := w.pendingResult(w.Paths.failurePath())
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -106,5 +106,5 @@ func (w *Worker) reportFailure(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	return true, removeAndSync(w.Paths.failurePath())
+	return true, w.ackResult(w.Paths.failurePath(), data)
 }

@@ -43,7 +43,7 @@ func (p Paths) rollbackClaimPath() string {
 	return filepath.Join(p.rootStateDir(), "rollback-command.json")
 }
 func (p Paths) rollbackResultPath() string {
-	return filepath.Join(p.stagingDir(), "rollback-result.json")
+	return filepath.Join(p.StateDir, "rollback-result.json")
 }
 func (p Paths) rollbackJournalPath() string {
 	return filepath.Join(p.rootStateDir(), "rollback-journal.json")

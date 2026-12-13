@@ -9,6 +9,7 @@ type GetSetupStateResponse = {
 export type AuthenticateOptions = {
   managementPort?: string;
   managementBaseURL?: string;
+  setupToken?: string;
   username?: string;
   password?: string;
   waitForEnvironmentSelect?: boolean;
@@ -29,10 +30,10 @@ export async function authenticate(page: Page, appBaseURL: string, options: Auth
     {},
   );
   if (setupState.setupRequired) {
-    await connectRPCWithRetry(page, managementBaseURL, "SetupAdmin", {
+    await connectRPCResponseWithRetry(page, managementBaseURL, "SetupAdmin", {
       username,
       password,
-    });
+    }, options.setupToken ? { "X-P2PStream-Setup-Token": options.setupToken } : {});
   }
   const loginResponse = await connectRPCResponseWithRetry(page, managementBaseURL, "Login", {
     username,
@@ -62,16 +63,11 @@ export function sessionCookieFromHeader(header: string): string {
   return decodeURIComponent(match?.[1] ?? "");
 }
 
-async function connectRPCWithRetry<T>(page: Page, baseURL: string, method: string, payload: unknown): Promise<T> {
-  const response = await connectRPCResponseWithRetry(page, baseURL, method, payload);
-  return await response.json() as T;
-}
-
-async function connectRPCResponseWithRetry(page: Page, baseURL: string, method: string, payload: unknown) {
+async function connectRPCResponseWithRetry(page: Page, baseURL: string, method: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) {
   let lastError: unknown;
   for (let attempt = 0; attempt < 6; attempt += 1) {
     try {
-      return await connectRPCResponse(page.request, baseURL, method, payload);
+      return await connectRPCResponse(page.request, baseURL, method, payload, headers);
     } catch (error) {
       lastError = error;
       if (!String(error).includes("database is locked")) {

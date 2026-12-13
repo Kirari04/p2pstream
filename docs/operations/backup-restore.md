@@ -18,6 +18,8 @@ Run every Compose command from your deployment directory, with the same project 
 
 Keep a private backup of `compose.yaml`, any overrides, `.env`, the exact repository image digest used for this backup, and any optional release receipt alongside the data archive. Record the digest even if `.env` uses a mutable channel such as `latest` or `staging`; the tag alone can select a newer image and run migrations during restore. These inputs are needed to restore the matching application version and settings. Protect backups as secrets: they contain credentials, private keys, and user data.
 
+The full volume archive includes `p2pstream.db.key`. Keep a separate protected copy of this key. If you use an external SQLite path, back up the database, its sidecars and its matching `.key` file explicitly. Restore the key with mode `0600` and the server’s file ownership before startup. A missing or mismatched key prevents recovery of encrypted credentials.
+
 Before removing the original container or image, read its repository digests and save the matching `ghcr.io/kirari04/p2pstream@sha256:…` value with the backup:
 
 ```bash
@@ -32,6 +34,7 @@ If the image has no repository digest, retain that exact image with `docker imag
 
    ```text
    /data/p2pstream.db
+   /data/p2pstream.db.key
    /data/p2pstream.db-wal
    /data/p2pstream.db-shm
    /data/certs/

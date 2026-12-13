@@ -79,7 +79,7 @@ func publicAccessControlStage(ctx *publicProxyContext) publicProxyStageResult {
 		if provider.client == nil || provider.ParsedURL == nil {
 			return rejectPublicAccessConfiguration(ctx, policy.ID, policy.Name)
 		}
-		result, err := checkPublicForwardAuth(ctx.Request.Context(), provider, ctx.RouteMatch.Listener, ctx.Request)
+		result, err := checkPublicForwardAuth(ctx.Request.Context(), provider, ctx.RouteMatch.Listener, ctx.Request, ctx.Snapshot)
 		if err != nil {
 			return rejectPublicAccessProviderFailure(ctx, policy, provider, err)
 		}
@@ -141,6 +141,7 @@ func checkPublicForwardAuth(
 	provider publicAccessProviderConfig,
 	listener publicListenerConfig,
 	in *http.Request,
+	snap *publicProxySnapshot,
 ) (publicForwardAuthResult, error) {
 	if in == nil || provider.client == nil || provider.ParsedURL == nil {
 		return publicForwardAuthResult{}, errors.New("forward auth is not configured")
@@ -154,7 +155,7 @@ func checkPublicForwardAuth(
 			req.Header.Add(name, value)
 		}
 	}
-	removePublicManagementSessionCookie(req.Header)
+	removeGatewayCookies(req.Header, snap)
 	proto := forwardedProtoForPublicListener(listener)
 	originalURL := publicAccessOriginalURL(in, listener)
 	req.Header.Set("X-Forwarded-Method", in.Method)
@@ -203,7 +204,7 @@ func checkPublicForwardAuth(
 	return result, nil
 }
 
-func removePublicManagementSessionCookie(header http.Header) {
+func removeGatewayCookies(header http.Header, snap *publicProxySnapshot) {
 	if header == nil {
 		return
 	}
@@ -216,7 +217,7 @@ func removePublicManagementSessionCookie(header http.Header) {
 		}
 		values := make([]string, 0, len(cookies))
 		for _, cookie := range cookies {
-			if cookie.Name == sessionCookieName {
+			if cookie.Name == sessionCookieName || strings.HasPrefix(cookie.Name, "p2pstream_waf_") || (snap != nil && snap.gatewayCookies[cookie.Name]) {
 				continue
 			}
 			values = append(values, cookie.String())

@@ -1,7 +1,9 @@
 package updater
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	p2pstreamv1 "p2pstream/gen/proto/p2pstream/v1"
@@ -109,8 +112,52 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 }
 
+// StateDir is root-owned and only traversable by the worker group. Track
+// delivery by content in worker/ so the worker never modifies root outputs.
+func (w *Worker) pendingResult(path string) ([]byte, error) {
+	data, err := readRegularNoFollow(path, 256<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		// A pre-upgrade activator may still have an undelivered result in
+		// staging. Only accept its original protected root-owned inode.
+		dirs, openErr := openStagingDirectory(w.Paths)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer dirs.Close()
+		f, openErr := openRegularNoFollowAt(dirs.staging, filepath.Base(path), 256<<10)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer f.Close()
+		info, statErr := f.Stat()
+		if statErr != nil {
+			return nil, statErr
+		}
+		if info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0022 != 0 {
+			return nil, os.ErrNotExist
+		}
+		data, err = readBounded(f, 256<<10)
+	}
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(data)
+	ack, err := readRegularNoFollow(filepath.Join(w.Paths.workerStateDir(), filepath.Base(path)+".ack"), sha256.Size)
+	if err == nil && bytes.Equal(ack, digest[:]) {
+		return nil, os.ErrNotExist
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return data, nil
+}
+func (w *Worker) ackResult(path string, data []byte) error {
+	digest := sha256.Sum256(data)
+	return atomicWrite(filepath.Join(w.Paths.workerStateDir(), filepath.Base(path)+".ack"), digest[:], 0600)
+}
+
 func (w *Worker) reportRollback(ctx context.Context) (bool, error) {
-	data, err := readRegularNoFollow(w.Paths.rollbackResultPath(), 64<<10)
+	data, err := w.pendingResult(w.Paths.rollbackResultPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -133,7 +180,7 @@ func (w *Worker) reportRollback(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	return true, removeAndSync(w.Paths.rollbackResultPath())
+	return true, w.ackResult(w.Paths.rollbackResultPath(), data)
 }
 
 func (w *Worker) stage(ctx context.Context, check *p2pstreamv1.CheckAgentUpdateResponse) error {
@@ -303,7 +350,11 @@ func (v exactReleaseVerifier) Verify(manifest []byte, policy VerifyPolicy) (Veri
 }
 
 func (w *Worker) reportActivation(ctx context.Context) (bool, error) {
-	receipt, err := LoadRootActionReceipt(w.Paths)
+	data, err := w.pendingResult(w.Paths.rootActionReceiptPath())
+	var receipt rootActionReceiptRecord
+	if err == nil {
+		err = strictJSON(data, &receipt)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -348,7 +399,7 @@ func (w *Worker) reportActivation(ctx context.Context) (bool, error) {
 			response.State == p2pstreamv1.AgentUpdateAssignmentState_AGENT_UPDATE_ASSIGNMENT_STATE_FAILED ||
 			response.State == p2pstreamv1.AgentUpdateAssignmentState_AGENT_UPDATE_ASSIGNMENT_STATE_CANCELLED ||
 			response.State == p2pstreamv1.AgentUpdateAssignmentState_AGENT_UPDATE_ASSIGNMENT_STATE_SUCCEEDED {
-			if err := removeAndSync(w.Paths.rootActionReceiptPath()); err != nil {
+			if err := w.ackResult(w.Paths.rootActionReceiptPath(), data); err != nil {
 				return true, err
 			}
 			if err := removeAndSync(w.Paths.activationReportStatePath()); err != nil {
@@ -370,7 +421,7 @@ func (w *Worker) reportActivation(ctx context.Context) (bool, error) {
 	if _, err := w.Control.Report(ctx, report); err != nil {
 		return true, err
 	}
-	if err := removeAndSync(w.Paths.rootActionReceiptPath()); err != nil {
+	if err := w.ackResult(w.Paths.rootActionReceiptPath(), data); err != nil {
 		return true, err
 	}
 	if err := removeAndSync(w.Paths.activationReportStatePath()); err != nil {
@@ -480,19 +531,39 @@ func claimRootActionCommand(source, claim string) (bool, error) {
 	} else if exists {
 		return true, nil
 	}
-	if exists, err := regularPathExists(source); err != nil {
+	paths := Paths{StateDir: filepath.Dir(filepath.Dir(source))}
+	dirs, err := openStagingDirectory(paths)
+	if err != nil {
 		return false, err
-	} else if !exists {
+	}
+	defer dirs.Close()
+	name := filepath.Base(source)
+	f, err := openRegularNoFollowAt(dirs.staging, name, 256<<10)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	if err := os.Rename(source, claim); err != nil {
+	if err != nil {
 		return false, err
 	}
-	if err := syncDir(filepath.Dir(source)); err != nil {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
 		return false, err
 	}
-	if filepath.Dir(claim) != filepath.Dir(source) {
-		if err := syncDir(filepath.Dir(claim)); err != nil {
+	if info.Mode().Perm()&0022 != 0 {
+		return false, errors.New("unsafe root action permissions")
+	}
+	data, err := readBounded(f, 256<<10)
+	if err != nil {
+		return false, err
+	}
+	// Copy into a new root-owned inode. The worker can retain a writable
+	// descriptor to the staging file even after it has been unlinked.
+	if err := atomicWrite(claim, data, 0600); err != nil {
+		return false, err
+	}
+	if current, err := os.Lstat(source); err == nil && os.SameFile(info, current) {
+		if err := unlinkAtAndSync(dirs.staging, name); err != nil {
 			return false, err
 		}
 	}

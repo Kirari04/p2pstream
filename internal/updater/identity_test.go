@@ -150,6 +150,13 @@ func TestBootstrapCannotRepointPinnedManagementOriginOrRepository(t *testing.T) 
 	if err := pinHostConfig(path, original, uid, gid); err != nil {
 		t.Fatal(err)
 	}
+	// A new installer must be able to repair an existing enrollment
+	// without replacing its original mixed trust policy.
+	repair := original
+	repair.PinManagementCA = true
+	if err := pinHostConfig(path, repair, uid, gid); err != nil {
+		t.Fatal(err)
+	}
 	changed := original
 	changed.ManagementOrigin = "https://attacker.example"
 	if err := pinHostConfig(path, changed, uid, gid); err == nil {

@@ -16,7 +16,7 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_BIND_ADDRESS`        | `0.0.0.0`                    | Management bind address. Set `127.0.0.1` only when local-only management is intentional.      |
 | `CONFIG_DIR`                     | `p2pstream-data`             | Directory for default SQLite database and certificates. Docker sets `/data`.                 |
 | `DATABASE_URL`                   | derived                      | SQLite DSN. When unset, uses `${CONFIG_DIR}/p2pstream.db` with WAL and foreign keys enabled. |
-| `ENV`                            | `development`                | Use `production` for production logging/cookie behavior.                                     |
+| `ENV`                            | `production`                 | Controls logging and session cookie security.                                     |
 | `MANAGEMENT_UI_DISABLED`         | `false`                      | Disable browser UI; ConnectRPC APIs and the agent Yamux tunnel remain available.             |
 | `MANAGEMENT_UI_DIST_DIR`         | `web/management/dist`        | Built management UI files. Runtime image sets `/app/web/management/dist`.                    |
 | `MANAGEMENT_UI_DEV_PROXY`        | empty                        | Development-only management UI proxy target.                                                 |
@@ -26,6 +26,7 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_TLS_KEY_FILE`        | empty                        | Management server private key for `provided` mode.                                           |
 | `MANAGEMENT_TLS_CLIENT_CA_FILE`  | empty                        | Optional CA used to verify agent client certificates.                                        |
 | `MANAGEMENT_ALLOW_INSECURE_HTTP` | `false`                      | Required when `MANAGEMENT_TLS_MODE=off`.                                                     |
+| `MANAGEMENT_SETUP_TOKEN`          | unset                        | Optional initial setup secret for existing automation. Accepts 32–4096 characters. |
 | `MANAGEMENT_PUBLIC_URL`          | derived                      | Must be an absolute `https://` URL. Used in generated agent setup snippets and browser links. |
 | `MANAGEMENT_TRUSTED_PROXY_CIDRS` | empty                        | Comma/space-separated CIDRs allowed to supply the management client-IP header. Keep empty for direct management access. |
 | `MANAGEMENT_CLIENT_IP_HEADER`    | `X-Forwarded-For`            | Client-IP header accepted only from a peer in `MANAGEMENT_TRUSTED_PROXY_CIDRS`.                |
@@ -116,6 +117,7 @@ When tunnel window or concurrency values are supplied to the installer, they are
 | `AGENT_ID`                        | Generated agent public ID from management.                           |
 | `AGENT_TOKEN`                     | One-time generated or rotated token from management.                 |
 | `AGENT_NAME`                      | Optional local display name.                                         |
+| `AGENT_PIN_MANAGEMENT_CA`         | When true, use only the configured or managed CA bundle when present. New installer and generated configurations enable it. Older configurations retain system roots alongside custom roots. |
 | `MANAGEMENT_CA_FILE`              | PEM CA bundle used to verify management HTTPS.                       |
 | `MANAGEMENT_CA_PEM_BASE64`        | Base64 PEM CA bundle used to verify management HTTPS.                |
 | `MANAGEMENT_TRUST_FILE`            | Writable durable CA bundle used for acknowledged certificate rotation. The systemd installer sets this automatically. |
@@ -183,7 +185,9 @@ Set these as environment variables before running the Linux agent installer scri
 
 `CONFIG_DIR` is created or tightened to `0700`. The managed certificate directory is `${CONFIG_DIR}/certs`; an enabled managed GeoLite2 Country database is stored under `${CONFIG_DIR}/geoip`, whose directory and database file are tightened to `0700` and `0600`. SQLite directories created by p2pstream use `0700`, and database/WAL/SHM files are set to `0600`. When `DATABASE_URL` points into an existing directory, p2pstream preserves that directory's mode; secure that directory and its backups separately. If the default `${CONFIG_DIR}/p2pstream.db` is absent while a legacy working-directory `p2pstream.db` exists, startup fails with an unsupported-location error. Move the database into `${CONFIG_DIR}` or set `DATABASE_URL` explicitly; no automatic database copying is performed.
 
-Management session cookies are Secure when management TLS is enabled, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`.
+For explicit HTTP-only management with `MANAGEMENT_TLS_MODE=off` and `MANAGEMENT_ALLOW_INSECURE_HTTP=true`, an unset `ENV` keeps the previous development behavior unless the public URL uses HTTPS.
+
+Management session cookies are Secure when management TLS is enabled, the public URL uses HTTPS, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`.
 
 Explicit request guards and actual resource exhaustion can still return `503 Service Unavailable` with `Retry-After: 1`; local capacity rejection does not mark the origin unhealthy. Reusable public and remote-environment transports retain idle connections for 30 seconds. The shared stream resource budget bounds their lifetime; there is no separate 256-target pool ceiling. Saturated pooled dials can reclaim eligible idle connections. A busy agent at its negotiated stream limit waits inside the reusable transport so returning keep-alive connections can serve queued requests. Safe local admission handoff to reserved one-shot capacity remains available; management mutations are never replayed after headers or body bytes are sent.
 

@@ -697,8 +697,10 @@ function handleTrustModalUpdate(show: boolean) {
           Access Token
           <NInput
             v-model:value="environmentForm.accessToken"
+            type="password"
+            :input-props="{ autocomplete: 'off' }"
             size="small"
-            :placeholder="environmentForm.id ? 'Leave blank to keep existing token' : 'p2pat_...'"
+            :placeholder="environmentForm.id ? 'Required for a new host, otherwise optional' : 'p2pat_...'"
             :required="!environmentForm.id"
           />
         </label>
