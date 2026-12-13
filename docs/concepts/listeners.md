@@ -27,7 +27,7 @@ An empty bind address means all interfaces. Ports must be between `1` and `65535
 
 Enabled means the listener is part of desired configuration. Running means a server socket is currently active. Disabling a listener stops its runtime. Deleting a listener requires it to be stopped or disabled first.
 
-Manage listeners under **Proxy → Listeners**. The searchable table keeps protocol, route count, bind address, and runtime state on one row. The common **Stop** or **Start** and **Edit** actions remain visible; less frequent lifecycle actions are grouped under **More**.
+Manage listeners under **Proxy → Public Listeners**. Each row shows the bind address, protocol, configuration and runtime state, and attached sites. Use **Enable**, **Start**, or **Stop** as appropriate. **Edit** opens the listener settings and **More** contains additional lifecycle actions.
 
 On an empty database, p2pstream creates:
 
@@ -41,7 +41,7 @@ Both serve one shared, published default site with a default route and static we
 Deleting a stopped listener removes its site assignments while preserving the sites and their routes. A Site with no remaining assignments serves no traffic until it is assigned again. Change any site redirects that use this listener as their HTTPS destination before deleting it.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/proxy_listeners.png" alt="p2pstream Proxy Listeners table showing searchable HTTP and HTTPS listeners with bind addresses, route counts, runtime state, and row actions">
+  <img src="../assets/new/proxy_listeners.png" alt="Proxy listener list with bind addresses, assigned Sites, configuration and runtime states, and row actions">
   <figcaption>The compact Listeners table separates desired configuration from runtime state while keeping common runtime and edit actions on each row.</figcaption>
 </figure>
 

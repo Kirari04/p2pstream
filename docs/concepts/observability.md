@@ -31,16 +31,16 @@ In `problems` mode the stored samples are also rate limited: each combination of
 
 Agents report memory, CPU percentage, goroutine count, active requests, request outcome counters, bytes received, and bytes sent.
 
-Traffic tracing levels (tracing records every matching request; the Traffic flow visualization may display a sampled subset of recorded paths so busy systems remain readable):
+Tracing emits events for live requests. Slow subscribers can drop events, and Traffic flow may sample paths to keep busy systems readable. Choose a capture level based on the details you need.
 
 | Level | Includes |
 | --- | --- |
 | Basic | High-level request stages. |
-| Detailed | Host, query, WAF decision, origin, target type, and error kind. |
-| Headers | Request and response headers, redacted where known. |
-| Debug | More detailed event attributes. |
+| Detailed | Host, query names with redacted values, target origin, and error kind. |
+| Headers | Up to 32 header names each for the request and response. Only allowlisted values are shown. |
+| Debug | Request and response byte counts and debug attributes. |
 
-Use Headers and Debug temporarily because they can expose operational details and request metadata, including `Authorization` tokens and session cookies.
+Values for `Authorization`, `Cookie`, `Set-Cookie`, and other headers outside the allowlist appear as `[redacted]`. Use Headers and Debug temporarily because visible metadata such as hostnames and user agents can still identify traffic.
 
 ## Common Mistakes
 
@@ -57,12 +57,12 @@ Use Headers and Debug temporarily because they can expose operational details an
 - [Configuration reference](../reference/configuration)
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/dashboard_overview.png" alt="p2pstream overview dashboard with request counts, success rate, throughput, traffic trend, hotspots, and problem signals">
+  <img src="../assets/new/dashboard_overview.png" alt="Overview with issues needing attention, traffic trends, response outcomes, cache activity, and hotspots">
   <figcaption>Overview combines retained request summaries with current proxy and agent state.</figcaption>
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic page showing tracing controls, trace state, a live request-flow diagram, and pause action">
+  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="Live Traffic Flow with trace controls, request paths through the proxy, and recent traces">
   <figcaption>Monitor → Traffic can pause live updates, search or filter recent traces, and render sampled request paths across listeners, policies, route and target selection, cache decisions, agents, upstreams, and responses.</figcaption>
 </figure>
 

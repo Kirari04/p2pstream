@@ -48,9 +48,9 @@ An HTTP assignment can serve while an HTTPS assignment serves the same site with
 
 ## Request processing
 
-p2pstream performs an early site and route-only match to determine path security and access policy. WAF, rate limits, and traffic shapers then run with the resolved routing context. The later routing pass selects a target and advances load-balancer state. Cache rules run after route and target selection and may serve an eligible proxy response without contacting the origin.
+p2pstream performs an early site and route-only match to determine path security and access policy. The proxy checks WAF rules and rate limits, enforces any assigned access policy, then selects a traffic shaper. The later routing pass selects a target and advances load-balancer state. Cache rules run after route and target selection and may serve an eligible proxy response without contacting the origin.
 
-Routes default to strict path security. Strict routes reject encoded `/` and `\` separators before policy and forwarding stages. `allow_encoded_separators` exists for upstreams that require encoded path identifiers; shared cache bypasses those requests.
+Routes default to strict path security. Strict routes reject encoded `/` and `\` separators, repeated slashes, and semicolon parameters before policy and forwarding stages. See [Path security](../reference/routing-rules#path-security) for examples and the checks that apply in both modes. `allow_encoded_separators` exists for upstreams that require encoded path identifiers; shared cache bypasses those requests.
 
 ## Migration from standalone routes
 

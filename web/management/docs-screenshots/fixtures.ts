@@ -501,10 +501,11 @@ export async function seedDocsFixture(
     enabled: true,
   });
 
+  // Never request real certificates for fixture domains.
   const httpChallenge = await connectRPC<any>(request, baseURL, "CreatePublicTlsCertificate", {
     listenerId: updatedHttpsListener.listener.id,
     hostnamePattern: "app.example.test",
-    enabled: true,
+    enabled: false,
     source: "PUBLIC_TLS_CERTIFICATE_SOURCE_ACME",
     acmeEmail: "admin@example.test",
     acmeCa: "PUBLIC_ACME_CA_LETS_ENCRYPT_STAGING",
@@ -514,7 +515,7 @@ export async function seedDocsFixture(
   const dnsChallenge = await connectRPC<any>(request, baseURL, "CreatePublicTlsCertificate", {
     listenerId: updatedHttpsListener.listener.id,
     hostnamePattern: "*.example.test",
-    enabled: true,
+    enabled: false,
     source: "PUBLIC_TLS_CERTIFICATE_SOURCE_ACME",
     acmeEmail: "admin@example.test",
     acmeCa: "PUBLIC_ACME_CA_LETS_ENCRYPT_STAGING",

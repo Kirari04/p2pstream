@@ -33,7 +33,7 @@ p2pstream agent [flags]
 | Flag | Env var | Description |
 | --- | --- | --- |
 | `--management-url` | `MANAGEMENT_URL` | HTTPS URL of management server. |
-| `--agent-token` | `AGENT_TOKEN` | Bearer token from Agent Setup. |
+| `--agent-token` | `AGENT_TOKEN` | Bearer token from Install Agent. |
 | `--agent-id` | `AGENT_ID` | Generated agent public ID. |
 | `--agent-name` | `AGENT_NAME` | Optional display name. |
 | `--pin-management-ca` | `AGENT_PIN_MANAGEMENT_CA` | Trust only the management CA bundle when one is present. Older configurations retain the system trust store by default. |
@@ -50,12 +50,16 @@ p2pstream agent [flags]
 | `--allow-target` | `AGENT_ALLOW_TARGETS` | Opt-in destination allowlist entry. Repeat the flag, or separate env entries with commas/whitespace. |
 | `--allow-any-target` | `AGENT_ALLOW_ANY_TARGET` | Explicitly permit any destination reachable by the agent. |
 
+### Managed agent updater
+
+The [managed agent installer and systemd units](../operations/managed-agent-updates) invoke `p2pstream updater` with the subcommands `bootstrap-host`, `enroll`, `finalize-enrollment`, `stage`, and `activate`. Use the generated installation command to provision the required service identities, keys, and state.
+
 ## Validation Rules
 
 - `users reset-password` requires a valid username and a password with at least 12 characters and at most 72 UTF-8 bytes.
 - Use only one password source: prompt, `--password-env`, or `--password-file`.
-- `agent` requires `AGENT_ID` and `AGENT_TOKEN`.
-- Agent HTTP management URLs are rejected unless `--allow-insecure-management` or `AGENT_ALLOW_INSECURE_MANAGEMENT` is set.
+- `agent` requires an ID and token supplied through flags or the process environment.
+- Agent HTTP management URLs are rejected unless `--allow-insecure-management` or `AGENT_ALLOW_INSECURE_MANAGEMENT=true` is set.
 - `--tunnel-max-stream-window-bytes` must be at least `262144` and at most `1073741824`.
 - `--tunnel-max-concurrent-requests` must be between `1` and `2048`.
 - When neither an allowlist nor `--allow-any-target`/`AGENT_ALLOW_ANY_TARGET=true` is set, the agent permits only IPv4 and IPv6 loopback destinations.
@@ -68,7 +72,7 @@ p2pstream agent [flags]
 
 `users reset-password` updates the configured SQLite database directly and revokes that user’s sessions and all management API tokens on the instance. Replace the tokens used by remote environments and integrations after recovery. Run it where the same `CONFIG_DIR` or `DATABASE_URL` is available.
 
-If no management URL is provided to the agent, it guesses `https://<local-route-ip>:8081`; production agents should use the explicit URL from the **Agent Setup** modal opened from **Agents**.
+If no management URL is provided to the agent, it guesses `https://<local-route-ip>:8081`; production agents should use the explicit URL from the **Install Agent** dialog under **Agents → Fleet**.
 
 ## Examples
 
@@ -76,6 +80,7 @@ Server:
 
 ```bash
 CONFIG_DIR=/var/lib/p2pstream \
+MANAGEMENT_UI_DIST_DIR=/usr/local/share/p2pstream/web \
 MANAGEMENT_PUBLIC_URL=https://proxy.example.com:8081 \
 p2pstream server
 ```
@@ -99,6 +104,7 @@ Agent:
 ```bash
 p2pstream agent \
   --management-url https://proxy.example.com:8081 \
+  --pin-management-ca \
   --management-ca-file /etc/p2pstream/management-ca.pem \
   --management-trust-file ./p2pstream-agent-state/management-ca.pem \
   --agent-id agent-abc123 \

@@ -14,7 +14,7 @@ Use this before upgrades, host moves, disaster recovery tests, or any change tha
 
 ## Steps
 
-Run every Compose command from your deployment directory, with the same project name, ordered `-f` files, and `--env-file` options you normally use. Confirm the actual volume name with `docker compose config --volumes` and `docker volume inspect`; substitute it below if you changed the default.
+Run every Compose command from your deployment directory, with the same project name, ordered `-f` files, and `--env-file` options you normally use. Check the resolved `volumes.p2pstream-data.name` in `docker compose config` in a private terminal and confirm it with `docker volume inspect`; substitute it below if you changed the default.
 
 Keep a private backup of `compose.yaml`, any overrides, `.env`, the exact repository image digest used for this backup, and any optional release receipt alongside the data archive. Record the digest even if `.env` uses a mutable channel such as `latest` or `staging`; the tag alone can select a newer image and run migrations during restore. These inputs are needed to restore the matching application version and settings. Protect backups as secrets: they contain credentials, private keys, and user data.
 
@@ -38,43 +38,46 @@ If the image has no repository digest, retain that exact image with `docker imag
    /data/p2pstream.db-wal
    /data/p2pstream.db-shm
    /data/certs/
+   /data/agent-update-management-authority.json
+   /data/agent-update-catalog-state.json
    ```
 
-   The database stores proxy config, users, sessions, agent registry, TLS metadata, and observability. The cert directory stores management TLS and public TLS material.
+   The database stores proxy config, users, sessions, agent registry, TLS metadata, and observability. The cert directory stores management TLS and public TLS material. For managed agent updates, restore the authority key and database together. Save any external `AGENT_UPDATE_AUTHORITY_KEY_FILE` separately. Staging uses `agent-update-catalog-state-staging.json`.
 
 2. For the safest simple Compose backup, stop the service, copy the volume, then start it again:
 
    ```bash
+   (
+     set -eu
+     umask 077
+     set -C
+     docker volume inspect p2pstream-data >/dev/null
+     docker compose stop p2pstream
+     trap 'docker compose start p2pstream' EXIT
+     docker run --rm -v p2pstream-data:/data:ro debian:bookworm-slim \
+       tar -C /data -czf - . >p2pstream-data.tar.gz
+     tar -tzf p2pstream-data.tar.gz >/dev/null
+   )
+   ```
+
+   Use a new archive filename each time. The example refuses to overwrite an existing file. Check for errors and confirm the server restarted.
+
+3. To restore, verify the archive and stop the server. Keep the original volume until you have verified the restore.
+
+   ```bash
+   tar -tzf p2pstream-data.tar.gz >/dev/null &&
    docker compose stop p2pstream
-
-   docker run --rm \
-     -v p2pstream-data:/data:ro \
-     -v "$PWD:/backup" \
-     debian:bookworm-slim \
-     tar -C /data -czf /backup/p2pstream-data.tar.gz .
-
-   docker compose start p2pstream
    ```
 
-3. To restore, confirm your backup is readable and stop Compose. Save any current data you may need before replacing the named volume:
+4. Extract the backup into a **new, unused** volume.
 
    ```bash
-   docker compose down
-   docker volume rm p2pstream-data
-   docker volume create p2pstream-data
+   docker volume create p2pstream-restored &&
+   docker run --rm -i -v p2pstream-restored:/data debian:bookworm-slim \
+     tar --numeric-owner -C /data -xzf - <p2pstream-data.tar.gz
    ```
 
-4. Extract the backup into the restored volume:
-
-   ```bash
-   docker run --rm \
-     -v p2pstream-data:/data \
-     -v "$PWD:/backup" \
-     debian:bookworm-slim \
-     tar -C /data -xzf /backup/p2pstream-data.tar.gz
-   ```
-
-5. Restore the Compose inputs and `.env` saved with the backup. Set `P2PSTREAM_IMAGE` to the recorded `repository@sha256:…` digest (or the exact reloaded image if it had no repository digest), then start p2pstream with the restored volume:
+5. Restore the Compose inputs and `.env` saved with the backup. Change the top-level `volumes.p2pstream-data.name` to `p2pstream-restored`, leaving the service mount unchanged. Set `P2PSTREAM_IMAGE` to the recorded `repository@sha256:…` digest (or the exact reloaded image if it had no repository digest), then start p2pstream with the restored volume:
 
    ```bash
    docker compose up -d
@@ -85,7 +88,7 @@ If the image has no repository digest, retain that exact image with `docker imag
 After restore:
 
 1. Open management and confirm **Overview** loads.
-2. Under **Proxy → Listeners**, confirm the expected public listeners are running.
+2. Under **Proxy → Public Listeners**, confirm the expected public listeners are running.
 3. Under **TLS**, confirm certificate mappings are ready.
 4. Under **Agents → Fleet**, confirm enabled agents reconnect.
 5. Send a test request through each important public hostname.

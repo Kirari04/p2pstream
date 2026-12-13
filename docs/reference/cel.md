@@ -1,6 +1,6 @@
 # CEL Policy Matching Reference
 
-CEL policy matching is the shared request matcher used by WAF rules, rate-limit rules, traffic shaper rules, and cache rules.
+CEL policy matching is the shared request matcher used by WAF rules, rate-limit rules, traffic shaper rules, cache rules, and retry rules.
 
 ## What It Is
 
@@ -84,8 +84,8 @@ cidr(remote_ip, "2001:db8::/32")
 | `host.contains("example")` | String contains check. |
 | `path.matches("^/assets/.+\\.js$")` | Regex match. |
 | `"x-plan" in headers` | Header is present. Header names are lowercase. |
-| `headers["x-plan"].exists(v, v == "free")` | Any repeated header value matches. |
-| `query["version"].exists(v, v in ["v1", "v2"])` | Any query value matches. |
+| `"x-plan" in headers && headers["x-plan"].exists(v, v == "free")` | Any repeated header value matches. |
+| `"version" in query && query["version"].exists(v, v in ["v1", "v2"])` | Any query value matches. |
 | `!("session" in cookies)` | Cookie is absent. |
 | `A && B` | Both expressions must be true. |
 | `A || B` | Either expression may be true. |
@@ -108,7 +108,7 @@ Builder mode generates CEL from groups and conditions:
 | `Host pattern` operator | Valid only for host fields. |
 | `Path prefix` operator | Values must start with `/`. |
 
-Header and query conditions check all repeated values. Use an explicit CEL
+For optional keys in raw CEL, check membership with `in` before indexing a map. Reading a missing key can cause an evaluation error. Builder header and query conditions check all repeated values. Use an explicit CEL
 expression when a policy must inspect only the first value.
 
 ## Limits And Validation
@@ -152,13 +152,14 @@ method in ["GET", "HEAD"] && host_match(host, "app.example.com") && path.matches
 Header or query tier selection:
 
 ```text
-headers["x-plan"].exists(v, v == "free") || query["tier"].exists(v, v == "free")
+("x-plan" in headers && headers["x-plan"].exists(v, v == "free")) ||
+("tier" in query && query["tier"].exists(v, v == "free"))
 ```
 
 Bot user-agent match:
 
 ```text
-headers["user-agent"].exists(v, v.matches("(?i)(bot|crawler)"))
+"user-agent" in headers && headers["user-agent"].exists(v, v.matches("(?i)(bot|crawler)"))
 ```
 
 Invalid dynamic regex source:
@@ -203,9 +204,9 @@ CEL policy matches cannot inspect:
 - cache result,
 - request body.
 
-For cache rules, route and target scoping must use the rule's `route_ids` and `target_ids` filters instead of CEL.
+For cache and retry rules, route and target scoping must use the rule's `route_ids` and `target_ids` filters instead of CEL.
 
-p2pstream may perform an internal route-only path security match before WAF, rate-limit, and traffic-shaper CEL evaluation. That match only selects the route path security mode; it does not expose route or target data to CEL and does not select a target.
+p2pstream may perform an internal route-only path security match before WAF, rate-limit, and traffic-shaper CEL evaluation. That match identifies the route’s path security mode and access policy. Even when a route matches, it does not expose route or target data to CEL and does not select a target.
 
 ## Troubleshooting
 

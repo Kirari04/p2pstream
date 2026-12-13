@@ -42,10 +42,10 @@ ACME challenges:
 
 If no configured certificate matches a public hostname, the HTTPS listener can serve a fallback self-signed certificate. New default and fallback certificates use generic `localhost` and loopback names without product identity fields; this does not prevent TLS fingerprinting. Existing persisted certificates are preserved on upgrade; see the [replacement steps](../reference/public-tls-acme#runtime-effects). Treat a fallback certificate as a public deployment failure.
 
-The **TLS** page summarizes HTTPS listeners, configured certificates, certificate errors, and DNS credentials before the detail tables. Certificate rows keep mapping, challenge or certificate type, readiness, validity or retry metadata, and row actions together; ACME errors remain directly below the affected mapping.
+The **TLS** page lists certificate mappings and DNS credentials separately. Expand a certificate row to inspect the served certificate. Check the issues below the table for mappings that need attention.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/tls_page.png" alt="p2pstream TLS page showing summary metrics, compact certificate and DNS credential tables, ACME errors, and lifecycle actions">
+  <img src="../assets/new/tls_page.png" alt="TLS certificate mappings with listener, hostname, lifecycle status, and a separate DNS credentials section">
   <figcaption>The TLS page keeps certificate mappings, issuance state, validity or retry metadata, actionable ACME errors, and DNS credentials visible without expanding every record.</figcaption>
 </figure>
 

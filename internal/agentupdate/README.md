@@ -1,8 +1,10 @@
 # Agent-update release metadata
 
 Managed updates use GitHub Releases as their authenticated distribution source.
-The repository is pinned as `owner/repo`; arbitrary URLs, redirecting to another
-host, mutable channel tags, and cross-channel releases are not accepted.
+The repository is pinned as `owner/repo`. Workers follow HTTPS download redirects
+only to `github.com`, `objects.githubusercontent.com` and
+`release-assets.githubusercontent.com`. Arbitrary URLs, mutable channel tags,
+and cross-channel releases are rejected.
 
 Every published stable or staging release contains
 `p2pstream_agent_update_manifest.json`. The canonical JSON records:
@@ -40,10 +42,11 @@ Configure these repository variables for both channels:
 The pipeline validates the complete repository, builds both architectures and
 their Docker images, constructs the OCI index, creates the canonical manifest,
 re-verifies every artifact against it, publishes immutable version/commit
-aliases, creates the GitHub release, reads every published asset back, and only
-then moves the matching `staging` or `latest` image alias.
+aliases, creates a draft GitHub release and checks the downloaded assets
+against the verified build. It then publishes the release and moves the
+matching `staging` or `latest` image alias.
 
-For local inspection, run `agentupdate-manifest verify-release` with the exact
+For local inspection, run `go run ./cmd/agentupdate-manifest verify-release` with the exact
 expected version, channel, commit, sequence, server/protocol versions, and one
 argument for every artifact, OCI index, and release attachment in the
 manifest. Verification requires the inventories to match exactly; partial or

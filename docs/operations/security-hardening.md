@@ -21,17 +21,17 @@ Use this before exposing management beyond a private network, after adding agent
    - For a native process, set `MANAGEMENT_BIND_ADDRESS=127.0.0.1` when a reverse proxy or SSH tunnel on the same host fronts management. In Compose, keep the container's listener reachable by Docker forwarding; use `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1` to restrict the published host port. A proxy in a separate container needs a reachable container address, not that container's loopback.
    - Prefer firewall allowlists, VPN, or a private admin network for `8081`.
    - Set `MANAGEMENT_PUBLIC_URL` to the real management URL used by browsers and agents.
-   - Complete first-admin setup before making management accessible from untrusted networks.
+   - Restrict management to trusted operators during [first-admin setup](../getting-started/first-login). Protect `MANAGEMENT_SETUP_TOKEN` or the generated `CONFIG_DIR/setup-token` as a credential.
    - If a reverse proxy fronts management, set `MANAGEMENT_TRUSTED_PROXY_CIDRS` only to that proxy's network ranges and choose the header/mode it actually enforces. Leave it empty for direct access; never trust a broad catch-all range.
-   - Use `ENV=production` or `MANAGEMENT_COOKIE_SECURE=true` when management is accessed over HTTPS.
+   - Management TLS or an HTTPS `MANAGEMENT_PUBLIC_URL` automatically marks session cookies Secure. `ENV=production` and `MANAGEMENT_COOKIE_SECURE=true` also enforce this flag.
    - For API-only management, set `MANAGEMENT_UI_DISABLED=true`; the ConnectRPC API and agent Yamux tunnel stay available.
 
 2. Protect `/data`:
 
-   - Back up the full `CONFIG_DIR`.
+   - Back up the full `CONFIG_DIR` and any external SQLite files, including the matching `.key` file. Keep a separate protected copy of the key.
    - Restrict host, volume, and backup access to trusted administrators.
    - Treat database write access as administrative access, because the local CLI can reset management credentials.
-   - Protect database backups as secrets; the SQLite database includes operational tokens and upstream credentials.
+   - Protect database backups as secrets. The matching database and key allow recovery of encrypted credentials.
 
 3. Harden agents:
 

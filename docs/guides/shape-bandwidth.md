@@ -13,7 +13,7 @@ Use traffic shaping for large uploads, public file downloads, or protecting smal
 
 ## Steps
 
-1. Open **Traffic policy -> Traffic shaper** and select **Add traffic shaper**.
+1. Open **Traffic Policy → Traffic shaper** and select **Add traffic shaper**.
 
    <figure class="doc-screenshot">
      <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic Policy Traffic Shaper page showing its separate tab, rule filters, and compact rule table">
@@ -63,7 +63,7 @@ Use traffic shaping for large uploads, public file downloads, or protecting smal
    `0` means unlimited for an upload or download rate. Free KiB are sent without delay and do not consume the shaper budget.
 
    :::info Burst KiB
-   Burst allows a connection to temporarily exceed the configured rate by up to this many KiB before the token bucket enforces the limit. Use it to absorb the initial burst of a download without throttling the entire transfer from byte one. Set it to `0` to disable burst.
+   Burst allows a connection to temporarily exceed the configured rate by up to this many KiB before the token bucket enforces the limit. Use it to absorb the initial burst of a download without throttling the entire transfer from byte one. At `0`, each limited direction defaults to one second of its configured rate.
    :::
 
 <figure class="doc-screenshot">
@@ -73,7 +73,7 @@ Use traffic shaping for large uploads, public file downloads, or protecting smal
 
 ## Verification
 
-Download a large matching file and watch transfer speed. Use **Monitor -> Traffic** tracing to confirm the shaper rule is selected.
+Download a large matching file and watch transfer speed. Use **Monitor → Traffic** tracing to confirm the shaper rule is selected.
 
 ## Troubleshooting
 

@@ -1,5 +1,7 @@
 # Upgrades
 
+Before crossing from stable v0.1.52 or earlier, or staging through v0.1.53-staging.90, [prepare the legacy installation](#prepare-an-existing-installation) first.
+
 For a normal Compose deployment, keep `compose.yaml`, `.env`, and the existing data volume. After taking a backup, update the selected image channel:
 
 ```bash
@@ -20,9 +22,9 @@ A full volume backup includes the key. If you back up a custom database separate
 
 Existing agents and updater enrollments preserve their original CA trust policy. New installer and generated agent configurations pin a supplied management CA. Previously issued WAF passes can prompt a fresh challenge on the first visit.
 
-## Legacy support ends with v0.1.53
+## Legacy support ended with v0.1.53
 
-**Legacy support ends with v0.1.53-staging.91 and the stable v0.1.53 release.**
+**Legacy support ended with v0.1.53-staging.91 and the stable v0.1.53 release.**
 These versions no longer repair old database layouts, policy
 formats, or managed-agent-updater state automatically. New installations need no preparation.
 
@@ -212,7 +214,7 @@ it is absent from `.env`. Change the Compose default to `0` or set
 
 ## Upgrade a binary/systemd deployment
 
-Download the exact release's Linux binary for the host architecture and verify its SHA-256 against that release's checksum manifest before installation. Save the current binary, configuration, and a consistent full data backup. Stop the service before replacing the executable:
+Download the exact release's Linux binary for the host architecture and verify its SHA-256 against that release's checksum manifest before installation. Save the current binary, configuration, UI assets, and a consistent full data backup. For installations serving the management UI locally, [build the matching UI](../getting-started/binary) and replace the assets in `MANAGEMENT_UI_DIST_DIR` while the service is stopped. Stop the service before replacing the executable:
 
 ```bash
 sudo systemctl stop p2pstream

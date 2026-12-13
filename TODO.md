@@ -1,6 +1,6 @@
 # Sites implementation plan
 
-Status: core implementation completed on `feat/sites-workspace`, with local backend, migration, frontend, and browser validation passing. Traffic-policy scope and the optional routing tester remain deferred. Final review and CI are tracked by the pull request to `dev`.
+The core Sites workspace merged into `dev` in [PR #246](https://github.com/Kirari04/p2pstream/pull/246). The verification notes below describe that delivery. See the [Sites reference](docs/reference/sites.md) for current behavior.
 
 ## Delivered behavior and verification
 

@@ -107,13 +107,14 @@ test.describe("docs screenshots", () => {
         level: "TRAFFIC_TRACE_LEVEL_DETAILED",
       });
 
+      await sendPublicProxyTraffic(page.request, httpPort);
       await page.waitForTimeout(6_000);
       await gotoApp(page, "/#/overview", "Overview");
       await capture(page, "dashboard_overview.png");
 
       await gotoApp(page, "/#/monitor/traffic", "Traffic flow");
       await sendPublicProxyTraffic(page.request, httpPort);
-      await expect(page.getByText("app.example.test").first()).toBeVisible({ timeout: 20_000 });
+      await expect(agentTrace(page)).toBeVisible({ timeout: 20_000 });
       await capture(page, "live_traffic_diagram_tracing.png");
       await openTraceDetails(page);
       await capture(page, "traffic_trace_request_details.png");
@@ -130,10 +131,11 @@ test.describe("docs screenshots", () => {
       await page.getByRole("heading", { name: "Sites", exact: true }).scrollIntoViewIfNeeded();
       await capture(page, "proxy_backends_and_routes.png");
 
-      await openRoute(page, "app.example.test");
-      await capture(page, "proxy_edit_route_modal.png");
+      await openRoute(page, "app.example.test", true);
       await capture(page, "proxy_direct_route_modal.png");
-      await page.locator('[data-testid="route-target-row"]').first().scrollIntoViewIfNeeded();
+      const advanced = page.getByText("Advanced target settings", { exact: true }).first();
+      await advanced.click();
+      await advanced.evaluate((summary) => summary.scrollIntoView({ block: "start" }));
       await capture(page, "proxy_edit_backend_modal.png");
       await closeModal(page);
 
@@ -158,19 +160,19 @@ test.describe("docs screenshots", () => {
       await closeModal(page);
       await createAgentSetupScreenshot(page);
 
-      await gotoApp(page, "/#/policies/rate-limits", "Traffic policy");
+      await gotoApp(page, "/#/policies/rate-limits", "Traffic Policy");
       await openFirstButton(page, "Edit rate-limit rule", "Edit rate limit");
       await capture(page, "edit_ratelimit_modal.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/policies/waf", "Traffic policy");
+      await gotoApp(page, "/#/policies/waf", "Traffic Policy");
       await capture(page, "traffic_policies_waf_and_ratelimits.png");
-      await openFirstButton(page, "Edit WAF rule", "Edit WAF Rule");
+      await openFirstButton(page, "Edit WAF rule", "Edit WAF rule");
       await capture(page, "edit_waf_modal.png");
       await closeModal(page);
 
       await gotoApp(page, "/#/policies/waf/captcha-providers", "Traffic Policy");
-      await openFirstButton(page, "Edit captcha provider", "Edit Captcha Provider");
+      await openFirstButton(page, "Edit captcha provider", "Edit captcha provider");
       await capture(page, "waf_captcha_provider_modal.png");
       await closeModal(page);
 
@@ -180,13 +182,13 @@ test.describe("docs screenshots", () => {
       await capture(page, "edit_cache_modal.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/policies/traffic-shaper", "Traffic policy");
+      await gotoApp(page, "/#/policies/traffic-shaper", "Traffic Policy");
       await capture(page, "traffic_policies_cache_and_trafficshaper.png");
       await openFirstButton(page, "Edit traffic-shaper rule", "Edit traffic shaper");
       await capture(page, "edit_traffic_shaper.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/templates", "Response templates");
+      await gotoApp(page, "/#/templates", "Response Templates");
       await capture(page, "response_template_page.png");
       await openTemplate(page, "docs-maintenance-page");
       await capture(page, "edit_template_modal.png");
@@ -207,7 +209,7 @@ test.describe("docs screenshots", () => {
       await capture(page, "tls_dnschallenge_cloudflare_modal.png");
       await closeModal(page);
 
-      await gotoApp(page, "/#/settings/api-tokens", "API tokens");
+      await gotoApp(page, "/#/settings/api-tokens", "API Tokens");
       await capture(page, "settings_api_tokens.png");
 
       await gotoApp(page, "/#/settings/environments", "Environments");
@@ -242,6 +244,11 @@ async function capture(page: Page, filename: string) {
   await page.screenshot({
     path: resolve(screenshotsDir, filename),
     animations: "disabled",
+    // Hide the entire credential-bearing command, including overflow beyond the dialog.
+    style: `
+      .agent-setup-command code { display: none !important; }
+      .agent-setup-command::before { content: "[Installation command hidden]"; }
+    `,
   });
 }
 
@@ -286,12 +293,12 @@ async function openFirstButton(page: Page, buttonName: string | RegExp, modalTit
 
 async function openFirstEnvironmentEditor(page: Page) {
   await page.getByRole("button", { name: /^More actions for / }).first().click();
-  await page.getByRole("menuitem", { name: "Edit environment", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Edit environment", exact: true })).toBeVisible({ timeout: 10_000 });
+  await page.getByText("Edit environment", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit Environment", exact: true })).toBeVisible({ timeout: 10_000 });
   await waitForSettled(page);
 }
 
-async function openRoute(page: Page, routeText: string) {
+async function openRoute(page: Page, routeText: string, captureWorkspace = false) {
   const workspace = page.getByRole("dialog", { name: "Site workspace", exact: true });
   if (await workspace.isVisible()) {
     await workspace.getByRole("button", { name: "Close", exact: true }).click();
@@ -302,6 +309,7 @@ async function openRoute(page: Page, routeText: string) {
   }).first();
   await siteRow.getByRole("button", { name: /^Edit site / }).click();
   await expect(workspace).toBeVisible();
+  if (captureWorkspace) await capture(page, "proxy_edit_route_modal.png");
   await workspace.getByRole("list", { name: "Site routes" }).getByRole("button", { name: "Edit route", exact: true }).first().click();
   await expect(page.getByRole("dialog", { name: "Edit route", exact: true })).toBeVisible({ timeout: 10_000 });
   await waitForSettled(page);
@@ -329,13 +337,12 @@ async function openTlsMapping(page: Page, hostname: string) {
   await waitForSettled(page);
 }
 
+function agentTrace(page: Page) {
+  return page.getByRole("button", { name: /^Open trace details/ }).filter({ hasText: "Docs Agent Zurich" }).first();
+}
+
 async function openTraceDetails(page: Page) {
-  const traceRow = page.locator("tbody tr").filter({ hasText: "app.example.test" }).first();
-  if (await traceRow.isVisible().catch(() => false)) {
-    await traceRow.click();
-  } else {
-    await page.getByRole("button", { name: /Open trace details/i }).first().click({ force: true });
-  }
+  await agentTrace(page).click();
   await expect(page.getByText("Trace details")).toBeVisible({ timeout: 10_000 });
   await waitForSettled(page);
 }
@@ -345,7 +352,12 @@ async function createAgentSetupScreenshot(page: Page) {
   await expect(page.getByRole("heading", { name: "Add agent", exact: true })).toBeVisible({ timeout: 10_000 });
   await page.getByLabel("Name").fill("Docs Install Agent");
   await page.getByRole("button", { name: "Create agent" }).click();
-  await expect(page.getByRole("heading", { name: "Install agent", exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: "Install Agent", exact: true })).toBeVisible({ timeout: 10_000 });
+  // The local docs build has no release tag to pin for managed updates.
+  const managed = page.getByRole("checkbox", { name: "Enable managed updates with this installation" });
+  if (await managed.isVisible() && await managed.isChecked()) await managed.click();
+  await page.getByRole("textbox", { name: "Management URL" }).fill("https://proxy.example.com:8081");
+  await expect(page.getByRole("button", { name: "Copy install command" })).toBeEnabled();
   await capture(page, "new_agent_modal_setup.png");
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await expect(page.getByText("Close without copying?", { exact: true })).toBeVisible();
@@ -360,6 +372,6 @@ async function openTrustCertificate(page: Page) {
     await expect(trustButton).toBeEnabled({ timeout: 15_000 });
   }
   await trustButton.click();
-  await expect(page.getByRole("heading", { name: "Trust certificate", exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: "Trust Certificate", exact: true })).toBeVisible({ timeout: 10_000 });
   await waitForSettled(page);
 }

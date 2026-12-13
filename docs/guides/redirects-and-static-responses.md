@@ -13,7 +13,7 @@ Use redirects for host/path migrations. Use static responses for maintenance pag
 
 ## Steps
 
-1. To redirect a whole host, open **Proxy -> Sites** and create a draft site for `old.example.com` on `public-https`. Inside the site workspace, select **Add first route** and configure:
+1. To redirect a whole host, open **Proxy → Sites** and create a draft site for `old.example.com` on `public-https`. Inside the site workspace, select **Add the first route** and configure:
 
    | Field | Value |
    | --- | --- |
@@ -46,7 +46,7 @@ Use redirects for host/path migrations. Use static responses for maintenance pag
    | Target | `/new` |
    | Status | `302` |
 
-3. To serve a static maintenance response, open its site under **Proxy -> Sites**, select the route's **Edit** action, then select **Add target** and configure a static target:
+3. To serve a static maintenance response, open its site under **Proxy → Sites**, select **Add route**, and create a separate **Forward** route with one static target. Adding a static target to the normal app pool could send only some requests to maintenance.
 
    | Field | Value |
    | --- | --- |
