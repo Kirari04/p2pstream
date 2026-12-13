@@ -47,7 +47,7 @@ func TestLoginThrottleDoesNotEvictBlockedKey(t *testing.T) {
 	}
 }
 
-func TestLoginThrottleDropsNewKeyWhenAllEntriesBlocked(t *testing.T) {
+func TestLoginThrottleAdmitsNewKeyWhenAllEntriesBlocked(t *testing.T) {
 	throttle := newLoginThrottle(2)
 	now := time.Unix(1, 0)
 	firstKey := loginThrottleKey("198.51.100.10:1234", "admin")
@@ -56,21 +56,11 @@ func TestLoginThrottleDropsNewKeyWhenAllEntriesBlocked(t *testing.T) {
 
 	blockLoginThrottleKey(throttle, firstKey, now)
 	blockLoginThrottleKey(throttle, secondKey, now.Add(time.Millisecond))
-	throttle.recordFailure(thirdKey, now.Add(2*time.Millisecond))
-
-	if retryAfter := throttle.retryAfter(firstKey, now.Add(time.Second)); retryAfter <= 0 {
-		t.Fatalf("first retryAfter = %v, want active block", retryAfter)
+	if !throttle.tryReserveWithPolicy(thirdKey, now.Add(2*time.Millisecond), 5, loginThrottleWindow) {
+		t.Fatal("blocked clients locked out new client")
 	}
-	if retryAfter := throttle.retryAfter(secondKey, now.Add(time.Second)); retryAfter <= 0 {
-		t.Fatalf("second retryAfter = %v, want active block", retryAfter)
-	}
-	throttle.mu.Lock()
-	defer throttle.mu.Unlock()
-	if got := len(throttle.entries); got != 2 {
-		t.Fatalf("entries = %d, want 2", got)
-	}
-	if _, ok := throttle.entries[thirdKey]; ok {
-		t.Fatal("new filler key was inserted by evicting an active block")
+	if len(throttle.entries) != 2 || throttle.entries[firstKey] != nil || throttle.entries[secondKey] == nil {
+		t.Fatal("expected only the oldest block to be evicted")
 	}
 }
 

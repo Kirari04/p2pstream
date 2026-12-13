@@ -196,7 +196,7 @@ func TestClientIdentityResolverTrustedChainRejectsAllTrustedAndCapsInput(t *test
 		reason  ClientIdentityUnknownReason
 	}{
 		{name: "all trusted", header: "192.0.2.1, 192.0.2.2", reason: ClientIdentityUnknownNoUntrustedHop},
-		{name: "too many hops", options: ClientIdentityResolverOptions{MaxHops: 2}, header: "203.0.113.1, 203.0.113.2, 203.0.113.3", reason: ClientIdentityUnknownMalformedHeader},
+		{name: "too many hops", options: ClientIdentityResolverOptions{MaxHops: 2}, header: "192.0.2.1, 192.0.2.2, 192.0.2.3", reason: ClientIdentityUnknownMalformedHeader},
 		{name: "too many bytes", options: ClientIdentityResolverOptions{MaxHeaderBytes: 10}, header: "203.0.113.1", reason: ClientIdentityUnknownMalformedHeader},
 		{name: "empty hop", header: "203.0.113.1,,192.0.2.2", reason: ClientIdentityUnknownMalformedHeader},
 	}

@@ -686,7 +686,7 @@ func TestPublicTLSDNSCredentialHidesAndPreservesToken(t *testing.T) {
 	createReq := connect.NewRequest(&p2pstreamv1.CreatePublicTlsDnsCredentialRequest{
 		Name:             "cf",
 		Provider:         p2pstreamv1.PublicDnsProvider_PUBLIC_DNS_PROVIDER_CLOUDFLARE,
-		CloudflareZoneId: "zone-id",
+		CloudflareZoneId: "0123456789abcdef0123456789abcdef",
 		ApiToken:         "secret-token",
 		Enabled:          true,
 	})
@@ -709,7 +709,7 @@ func TestPublicTLSDNSCredentialHidesAndPreservesToken(t *testing.T) {
 		Id:               credential.GetId(),
 		Name:             "cf-renamed",
 		Provider:         p2pstreamv1.PublicDnsProvider_PUBLIC_DNS_PROVIDER_CLOUDFLARE,
-		CloudflareZoneId: "zone-id-2",
+		CloudflareZoneId: "fedcba9876543210fedcba9876543210",
 		Enabled:          true,
 	})
 	updateReq.Header().Set("Cookie", cookie)

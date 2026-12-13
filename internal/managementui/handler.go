@@ -173,6 +173,9 @@ func newDevProxy(rawURL string) http.Handler {
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		director(r)
+		r.Header.Del("Cookie")
+		r.Header.Del("Authorization")
+		r.Header.Del("X-P2PStream-Setup-Token")
 		r.Host = target.Host
 	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {

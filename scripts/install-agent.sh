@@ -484,6 +484,10 @@ write_agent_env() {
     if [[ -n "${MANAGEMENT_CA_FILE:-}" ]]; then
       printf 'MANAGEMENT_CA_FILE=%s\n' "$(systemd_env_value "$MANAGEMENT_CA_FILE")"
     fi
+    # New installs pin supplied management CAs. Keep the existing mode on reinstall.
+    if [[ ! -e "$ENV_FILE" ]] || grep -Eq '^AGENT_PIN_MANAGEMENT_CA="?true"?$' "$ENV_FILE"; then
+      printf 'AGENT_PIN_MANAGEMENT_CA="true"\n'
+    fi
     printf 'MANAGEMENT_TRUST_FILE=%s\n' "$(systemd_env_value "$MANAGEMENT_TRUST_FILE")"
     if [[ -n "${AGENT_TLS_CERT_FILE:-}" ]]; then
       printf 'AGENT_TLS_CERT_FILE=%s\n' "$(systemd_env_value "$AGENT_TLS_CERT_FILE")"
@@ -940,11 +944,12 @@ sync_management_ca() {
 }
 
 initialize_management_trust() {
+  [[ ! -L "$AGENT_STATE_DIR" && ! -L "$MANAGEMENT_TRUST_FILE" ]] || fail "unsafe management trust path"
   install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0700 "$AGENT_STATE_DIR"
   if [[ -n "${MANAGEMENT_CA_FILE:-}" ]]; then
-    install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 "$MANAGEMENT_CA_FILE" "$MANAGEMENT_TRUST_FILE"
+    install -T -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 "$MANAGEMENT_CA_FILE" "$MANAGEMENT_TRUST_FILE"
   elif [[ ! -e "$MANAGEMENT_TRUST_FILE" ]]; then
-    install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 /dev/null "$MANAGEMENT_TRUST_FILE"
+    install -T -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 /dev/null "$MANAGEMENT_TRUST_FILE"
   fi
 }
 
@@ -959,8 +964,9 @@ repair_management_trust() {
   decode_management_ca_pem "${tmp_dir}/management-ca.pem"
   grep -q -- '-----BEGIN CERTIFICATE-----' "${tmp_dir}/management-ca.pem" \
     || fail "MANAGEMENT_CA_PEM_BASE64 contains no PEM certificate"
+  [[ ! -L "$AGENT_STATE_DIR" && ! -L "$MANAGEMENT_TRUST_FILE" ]] || fail "unsafe management trust path"
   install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0700 "$AGENT_STATE_DIR"
-  install -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 "${tmp_dir}/management-ca.pem" "$MANAGEMENT_TRUST_FILE"
+  install -T -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0644 "${tmp_dir}/management-ca.pem" "$MANAGEMENT_TRUST_FILE"
   rm -f "${MANAGEMENT_TRUST_FILE}.state.json"
   systemctl restart "$SERVICE_NAME" \
     || fail "failed to restart ${SERVICE_NAME}; rerun the full install command"

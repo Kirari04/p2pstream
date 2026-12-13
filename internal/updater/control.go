@@ -55,13 +55,26 @@ func NewControlAPI(config HostConfig) (ControlAPI, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, err
-	}
-	// The agent installer already pins a private management CA at this exact
-	// root-owned path when one is required. System roots remain available.
-	if pem, err := readRegularNoFollow("/etc/p2pstream/management-ca.pem", 1<<20); err == nil {
+	var pool *x509.CertPool
+	if f, err := openRegularNoFollow("/etc/p2pstream/management-ca.pem", 1<<20); err == nil {
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0022 != 0 {
+			return nil, errors.New("unsafe management CA ownership or permissions")
+		}
+		pem, err := readBounded(f, 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		pool = x509.NewCertPool()
+		if !config.PinManagementCA {
+			if system, err := x509.SystemCertPool(); err == nil {
+				pool = system
+			}
+		}
 		if !pool.AppendCertsFromPEM(pem) {
 			return nil, errors.New("management CA file contains no certificate")
 		}
@@ -426,10 +439,7 @@ func FinalizeEnrollment(paths Paths) error {
 		return err
 	}
 	configStat := configInfo.Sys().(*syscall.Stat_t)
-	if err := atomicJSON(paths.enrolledPath(), receipt, 0640); err != nil {
-		return err
-	}
-	if err := os.Chown(paths.enrolledPath(), 0, int(configStat.Gid)); err != nil {
+	if err := atomicJSONOwned(paths.enrolledPath(), receipt, 0640, 0, int(configStat.Gid)); err != nil {
 		return err
 	}
 	if err := removeAndSync(paths.enrollmentTokenPath()); err != nil {

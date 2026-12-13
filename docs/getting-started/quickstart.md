@@ -72,7 +72,7 @@ docker compose up -d
 docker compose logs -f p2pstream
 ```
 
-Open `https://localhost:8081` on the server or through SSH port forwarding. The management server uses HTTPS by default. It creates a local management CA and server certificate under `/data/certs/management`; browsers warn until you trust that CA or place management behind trusted TLS. Create the first administrator before changing the management bind address for remote access.
+Open `https://localhost:8081` on the server or through SSH port forwarding. The management server uses HTTPS by default. It creates a local management CA and server certificate under `/data/certs/management`; browsers warn until you trust that CA or place management behind trusted TLS. Use your configured `MANAGEMENT_SETUP_TOKEN` or run `docker compose exec p2pstream cat /data/setup-token` from the Compose directory. Enter the token in the setup form within five minutes of startup. Create the first administrator before changing the management bind address for remote access.
 
 ## Configure and upgrade
 

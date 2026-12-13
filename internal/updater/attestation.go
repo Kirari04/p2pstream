@@ -50,7 +50,7 @@ func (p Paths) rootActionCounterPath() string {
 	return filepath.Join(p.rootStateDir(), "root-action-counter.json")
 }
 func (p Paths) rootActionReceiptPath() string {
-	return filepath.Join(p.stagingDir(), "root-action-receipt.json")
+	return filepath.Join(p.StateDir, "root-action-receipt.json")
 }
 func (p Paths) lastActivationPath() string {
 	return filepath.Join(p.rootStateDir(), "last-activation.json")

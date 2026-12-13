@@ -839,7 +839,9 @@ func copyPublicSiteMigrationRoute(ctx context.Context, tx *sql.Tx, sourceRouteID
 			)
 			SELECT ?, name, position, priority_group, weight, enabled, target_type, url,
 				transport, agent_selector_json, agent_load_balancing, tls_skip_verify,
-				upstream_basic_auth_enabled, upstream_basic_auth_username, upstream_basic_auth_password,
+				upstream_basic_auth_enabled, upstream_basic_auth_username,
+				secret_seal('public_route_targets.upstream_basic_auth_password',(SELECT seq+1 FROM sqlite_sequence WHERE name='public_route_targets'),
+					secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password)),
 				upstream_response_header_timeout_millis, health_check_enabled, health_check_method,
 				health_check_path, health_check_interval_millis, health_check_timeout_millis,
 				health_check_healthy_threshold, health_check_unhealthy_threshold,
@@ -851,8 +853,15 @@ func copyPublicSiteMigrationRoute(ctx context.Context, tx *sql.Tx, sourceRouteID
 		if err != nil {
 			return 0, nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive) SELECT ?, position, name, value, sensitive FROM public_route_target_upstream_headers WHERE target_id = ? ORDER BY position, id`, destinationTargetID, sourceTargetID); err != nil {
+		queries := db.New(tx)
+		headers, err := queries.ListPublicRouteTargetUpstreamHeadersByTarget(ctx, sourceTargetID)
+		if err != nil {
 			return 0, nil, err
+		}
+		for _, header := range headers {
+			if _, err := queries.CreatePublicRouteTargetUpstreamHeader(ctx, db.CreatePublicRouteTargetUpstreamHeaderParams{TargetID: destinationTargetID, Position: header.Position, Name: header.Name, Value: header.Value, Sensitive: header.Sensitive}); err != nil {
+				return 0, nil, err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO public_route_target_response_headers (target_id, position, name, value) SELECT ?, position, name, value FROM public_route_target_response_headers WHERE target_id = ? ORDER BY position, id`, destinationTargetID, sourceTargetID); err != nil {
 			return 0, nil, err

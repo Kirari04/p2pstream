@@ -900,6 +900,10 @@ func (c *publicProxyCache) pruneMemoryLocked() {
 	}
 }
 
+func (c *publicProxyCache) overQuotaLocked() bool {
+	return (c.settings.MaxDiskBytes > 0 && c.storedBodyBytes > c.settings.MaxDiskBytes) || (c.settings.MaxEntries > 0 && c.storedEntryCount > c.settings.MaxEntries)
+}
+
 func (c *publicProxyCache) maybeCleanup(ctx context.Context, q *db.DB) {
 	if c == nil || q == nil {
 		return
@@ -910,7 +914,7 @@ func (c *publicProxyCache) maybeCleanup(ctx context.Context, q *db.DB) {
 	if interval <= 0 {
 		interval = time.Duration(defaultPublicCacheCleanupIntervalMillis) * time.Millisecond
 	}
-	if !c.lastCleanup.IsZero() && now.Sub(c.lastCleanup) < interval {
+	if !c.overQuotaLocked() && !c.lastCleanup.IsZero() && now.Sub(c.lastCleanup) < interval {
 		c.mu.Unlock()
 		return
 	}
@@ -939,7 +943,7 @@ func (c *publicProxyCache) maybeCleanup(ctx context.Context, q *db.DB) {
 		}
 		for _, row := range rows {
 			if err := q.DeletePublicCacheEntry(ctx, row.KeyDigest); err != nil {
-				continue
+				return
 			}
 			c.deleteEntry(row.KeyDigest)
 			_ = os.Remove(row.BodyPath)
@@ -1223,18 +1227,17 @@ func publicCacheQueryKey(u *url.URL, rule publicCacheRuleConfig) (string, error)
 	if u == nil {
 		return "", nil
 	}
-	switch rule.QueryMode {
-	case publicCacheQueryModeIgnore:
+	if rule.QueryMode == publicCacheQueryModeIgnore {
 		return "", nil
-	case publicCacheQueryModeAllowlist:
-		return filteredQuery(u.Query(), rule.QueryParams, true), nil
-	case publicCacheQueryModeDenylist:
-		return filteredQuery(u.Query(), rule.QueryParams, false), nil
+	}
+	values, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return "", err
+	}
+	switch rule.QueryMode {
+	case publicCacheQueryModeAllowlist, publicCacheQueryModeDenylist:
+		return filteredQuery(values, rule.QueryParams, rule.QueryMode == publicCacheQueryModeAllowlist), nil
 	default:
-		values, err := url.ParseQuery(u.RawQuery)
-		if err != nil {
-			return "", err
-		}
 		return values.Encode(), nil
 	}
 }
@@ -1612,7 +1615,26 @@ func (r *publicCacheStoreReadCloser) commit() {
 		r.discard()
 		return
 	}
-	if r.app == nil || r.app.PublicCache == nil || !r.app.PublicCache.acquireStoreGeneration(r.keyDigest, r.cacheGeneration, r.cacheFingerprint) {
+	if r.app == nil || r.app.PublicCache == nil {
+		r.discard()
+		return
+	}
+	cache := r.app.PublicCache
+	if _, err := cache.storageUsageSnapshot(context.Background(), r.app.DB); err != nil {
+		r.markStoreFailed()
+		r.discard()
+		return
+	}
+	// Release the per-key fence before cleanup acquires the exclusive gate.
+	defer func() {
+		cache.mu.Lock()
+		over := cache.overQuotaLocked()
+		cache.mu.Unlock()
+		if over {
+			cache.maybeCleanup(context.Background(), r.app.DB)
+		}
+	}()
+	if !r.app.PublicCache.acquireStoreGeneration(r.keyDigest, r.cacheGeneration, r.cacheFingerprint) {
 		r.discard()
 		return
 	}
@@ -1828,6 +1850,7 @@ func publicCacheOriginTTL(header http.Header) (time.Duration, bool) {
 				return ttl, true
 			}
 		}
+		return 0, true
 	}
 	return 0, false
 }

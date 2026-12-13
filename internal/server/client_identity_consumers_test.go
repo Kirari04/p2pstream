@@ -51,7 +51,7 @@ func TestResolvedClientIdentityFeedsPolicyAndRateLimit(t *testing.T) {
 	if got := remoteIPForRateLimit(req); got != "203.0.113.9" {
 		t.Fatalf("rate-limit remote IP = %q, want resolved visitor", got)
 	}
-	activation := publicPolicyMatchActivation(publicListenerConfig{Protocol: publicListenerProtocolHTTPS}, req)
+	activation, _ := publicPolicyMatchActivation(publicListenerConfig{Protocol: publicListenerProtocolHTTPS}, req, false)
 	if got := activation["remote_ip"]; got != "203.0.113.9" {
 		t.Fatalf("CEL remote_ip = %#v, want resolved visitor", got)
 	}
@@ -73,7 +73,7 @@ func TestUnknownTrustedIdentityDoesNotFallBackToProxyPeer(t *testing.T) {
 	if got := remoteIPForRateLimit(req); got != rateLimitMissingValue {
 		t.Fatalf("rate-limit remote IP = %q, want missing identity", got)
 	}
-	activation := publicPolicyMatchActivation(publicListenerConfig{Protocol: publicListenerProtocolHTTPS}, req)
+	activation, _ := publicPolicyMatchActivation(publicListenerConfig{Protocol: publicListenerProtocolHTTPS}, req, false)
 	if got := activation["remote_ip"]; got != "" {
 		t.Fatalf("CEL remote_ip = %#v, want empty identity", got)
 	}

@@ -512,7 +512,7 @@ const tlsSubmitDisabled = computed(() => Boolean(tlsSubmitDisabledReason.value))
 const tlsCredentialSubmitDisabledReason = computed(() => {
   if (isBusy.value) return BUSY_REASON;
   if (!tlsCredentialForm.name.trim()) return "Enter a credential name.";
-  if (!tlsCredentialForm.cloudflareZoneId.trim()) return "Enter the Cloudflare zone ID.";
+  if (!/^[0-9a-f]{32}$/i.test(tlsCredentialForm.cloudflareZoneId.trim())) return "Enter a 32-character hexadecimal Cloudflare zone ID.";
   if (!tlsCredentialForm.id && !tlsCredentialForm.apiToken.trim()) return "Enter the Cloudflare API token.";
   return "";
 });

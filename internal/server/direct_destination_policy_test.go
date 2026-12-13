@@ -237,7 +237,7 @@ func TestDestinationPolicyManagementAndConnections(t *testing.T) {
 				t.Fatalf("health check: %s %v", attempt.ErrorKind, attempt.Err)
 			}
 		}
-		_, err := checkPublicForwardAuth(ctx, snap.AccessProviders[provider.Id], publicListenerConfig{Protocol: publicListenerProtocolHTTP, Port: 80}, in)
+		_, err := checkPublicForwardAuth(ctx, snap.AccessProviders[provider.Id], publicListenerConfig{Protocol: publicListenerProtocolHTTP, Port: 80}, in, snap)
 		if blockAuth && !errors.Is(err, errDestinationPolicyDenied) || !blockAuth && err != nil {
 			t.Fatalf("forward auth: %v", err)
 		}

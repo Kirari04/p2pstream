@@ -88,3 +88,62 @@ func TestCheckServerDataRequiresPinnedKey(t *testing.T) {
 		t.Fatal("accepted replacement key")
 	}
 }
+
+func TestCheckServerDataVerifiesDatabaseKeyReadOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p2pstream.db")
+	database, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec(`INSERT INTO environments(id,name,management_url,access_token)
+		VALUES(1,'remote','https://remote.test',secret_seal('environments.access_token',1,'fixture'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err != nil {
+		t.Fatal(err)
+	}
+	key := path + ".key"
+	if err := os.Rename(key, key+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err == nil {
+		t.Fatal("accepted encrypted credentials without a key")
+	}
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Fatal("verification generated a replacement key")
+	}
+	if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err == nil {
+		t.Fatal("accepted a different key")
+	}
+	if err := os.Rename(key+".saved", key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckServerDataAcceptsLegacyDatabaseWithoutKey(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p2pstream.db")
+	database, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.Exec("PRAGMA application_id=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path + ".key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".key"); !os.IsNotExist(err) {
+		t.Fatal("preflight modified the legacy database directory")
+	}
+}

@@ -14,11 +14,18 @@ Supported database migrations run automatically at startup. No installer, host u
 
 An installation still controlled by an old server updater needs [the enrolled-deployment transition](#leave-server-updater-enrollment). A standalone installation with only leftover updater files uses [the normal image upgrade](#standalone-deployments-with-leftover-updater-state).
 
+## Upgrading from v0.1.55
+
+Keep the same configuration, volume, and service account. The first start generates a private key alongside the SQLite database and encrypts the saved credentials automatically. Existing users, sessions, API tokens, and agent registrations remain in place. Password reset is a separate recovery operation that revokes management API tokens. You do not need to reset passwords, run setup, or enroll agents again.
+
+A full volume backup includes the key. If you back up a custom database separately, include its matching `.key` file in the protected backup. Keep the pre-upgrade backup for rollback. See [Backup and restore](./backup-restore).
+
+Existing agents and updater enrollments preserve their original CA trust policy. New installer and generated agent configurations pin a supplied management CA. Previously issued WAF passes can prompt a fresh challenge on the first visit.
+
 ## Legacy support ends with v0.1.53
 
 **Legacy support ends with v0.1.53-staging.91 and the stable v0.1.53 release.**
-The staging cutover is scheduled for `v0.1.53-staging.91`; stable `v0.1.53` is
-not published yet. These versions no longer repair old database layouts, policy
+These versions no longer repair old database layouts, policy
 formats, or managed-agent-updater state automatically. New installations need no preparation.
 
 | Version | What to do |

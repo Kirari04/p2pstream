@@ -4,6 +4,12 @@ dist/
 p2pstream-data/
 .env
 *.db
+*.db.key
+*.sqlite.key
+*.sqlite3.key
+.setup-token-*
+.db-key-*
+setup-token
 *-shm
 *-wal
 web/management/node_modules/

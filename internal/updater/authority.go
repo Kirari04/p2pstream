@@ -50,10 +50,7 @@ func pinManagementAuthority(paths Paths, rawPublicKey []byte, expectedKeyID stri
 		}
 		return requireProtectedRegularFile(paths.authorityPath(), 0640, owner, group)
 	case errors.Is(err, os.ErrNotExist):
-		if err := atomicJSON(paths.authorityPath(), want, 0640); err != nil {
-			return err
-		}
-		return os.Chown(paths.authorityPath(), owner, group)
+		return atomicJSONOwned(paths.authorityPath(), want, 0640, owner, group)
 	default:
 		return err
 	}

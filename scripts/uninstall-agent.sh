@@ -72,6 +72,16 @@ require_root_for_changes() {
   fi
 }
 
+require_canonical_path() {
+  local path="$1"
+  [[ "$path" =~ ^(/[A-Za-z0-9._-]+)+$ && "$path/" != *"/../"* && "$path/" != *"/./"* ]] \
+    || fail "refusing noncanonical absolute path: $path"
+  case "$path" in
+    /etc|/usr|/usr/local|/usr/local/bin|/lib|/bin|/opt|/home|/root|/var|/var/lib|/tmp|/run|/boot|/sys|/dev|/proc)
+      fail "refusing unsafe path: $path" ;;
+  esac
+}
+
 require_safe_config_dir() {
   case "$CONFIG_DIR" in
     ""|"/"|"/etc"|"/usr"|"/usr/local"|"/usr/local/bin")
@@ -116,7 +126,7 @@ require_safe_state_dir() {
 remove_file() {
   local path="$1"
   if [[ -e "$path" || -L "$path" ]]; then
-    run_cmd rm -f "$path"
+    run_cmd rm -f -- "$path"
   else
     info "Already absent: ${path}"
   fi
@@ -125,7 +135,7 @@ remove_file() {
 remove_dir() {
   local path="$1"
   if [[ -d "$path" || -L "$path" ]]; then
-    run_cmd rm -rf "$path"
+    run_cmd rm -rf -- "$path"
   else
     info "Already absent: ${path}"
   fi
@@ -201,6 +211,10 @@ main() {
   require_safe_install_path
   require_safe_state_dir
   require_safe_updater_paths
+  local path
+  for path in "$CONFIG_DIR" "$INSTALL_PATH" "$AGENT_INSTALL_ROOT" "$UPDATER_CONFIG_DIR" "$UPDATER_STATE_DIR" "$AGENT_STATE_DIR" "$SYSTEMD_DIR"; do
+    require_canonical_path "$path"
+  done
 
   info "Uninstalling p2pstream agent with full purge."
   info "Service: ${SERVICE_NAME}"

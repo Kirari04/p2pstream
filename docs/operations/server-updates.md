@@ -42,7 +42,7 @@ GitHub Releases for Kirari04/p2pstream are the trust boundary. Discovery searche
 
 ## Recovery
 
-Before an installation, the updater checks the live SQLite database, agent update authority and management TLS credentials. A failed data check leaves the proxy running. Repair the active data or select a verified recovery point under **System → Server updates**. Re-enable automatic installation after checking the result.
+Before an installation, the updater checks the live SQLite database, agent update authority and management TLS credentials. For encrypted databases it also verifies that `p2pstream.db.key` can decrypt the saved credentials. A failed data check leaves the proxy running. Repair the active data or select a verified recovery point under **System → Server updates**. Re-enable automatic installation after checking the result.
 
 The updater compares both running services with a private copy of the deployment settings. Activation, probes and crash recovery reuse this copy. It checks control mounts, service counts and Compose configuration hashes. If the hashes differ, persist shell overrides in `.env`, check the Compose versions and deliberately recreate the service using the intended configuration. Keep at least 32 MiB free in the deployment directory and enough Docker space for a volume copy plus 256 MiB.
 

@@ -106,7 +106,7 @@ compose() (
     unset P2PSTREAM_IMAGE P2PSTREAM_UPDATER_REPLICAS P2PSTREAM_DOCKER_SOCKET P2PSTREAM_HTTP_PORT P2PSTREAM_HTTPS_PORT \
         P2PSTREAM_MANAGEMENT_PORT P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS \
         MANAGEMENT_BIND_ADDRESS MANAGEMENT_UI_DISABLED MANAGEMENT_PUBLIC_URL \
-        MANAGEMENT_TLS_EXTRA_HOSTS \
+        MANAGEMENT_SETUP_TOKEN MANAGEMENT_TLS_EXTRA_HOSTS \
         MANAGEMENT_TRUSTED_PROXY_CIDRS MANAGEMENT_CLIENT_IP_HEADER MANAGEMENT_CLIENT_IP_MODE \
         PUBLIC_MAX_HEADER_BYTES PUBLIC_MAX_REQUEST_BODY_BYTES \
         PUBLIC_REQUEST_BODY_IDLE_TIMEOUT_MILLIS PUBLIC_MAX_CONCURRENT_REQUESTS \
@@ -140,6 +140,7 @@ services:
       MANAGEMENT_BIND_ADDRESS: "${MANAGEMENT_BIND_ADDRESS:-0.0.0.0}"
       MANAGEMENT_UI_DISABLED: "${MANAGEMENT_UI_DISABLED:-false}"
       MANAGEMENT_PUBLIC_URL: "${MANAGEMENT_PUBLIC_URL:-https://localhost:8081}"
+      MANAGEMENT_SETUP_TOKEN: "${MANAGEMENT_SETUP_TOKEN:-}"
       MANAGEMENT_TLS_EXTRA_HOSTS: "${MANAGEMENT_TLS_EXTRA_HOSTS:-}"
       MANAGEMENT_TRUSTED_PROXY_CIDRS: "${MANAGEMENT_TRUSTED_PROXY_CIDRS:-}"
       MANAGEMENT_CLIENT_IP_HEADER: "${MANAGEMENT_CLIENT_IP_HEADER:-X-Forwarded-For}"
@@ -299,6 +300,7 @@ main() {
             printf 'Configured management URL for agents: %s\n' "$management_url"
             printf 'Deployment directory: %s\n' "$directory"
             printf '%s\n' 'Complete first-run setup from the server or through SSH port forwarding. The initial certificate uses a private CA.'
+            printf '%s\n' 'Read the setup token with docker compose exec p2pstream cat /data/setup-token in the Compose directory.'
             return 0
         fi
         attempt=$((attempt + 1))

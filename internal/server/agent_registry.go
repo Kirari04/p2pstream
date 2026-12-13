@@ -129,6 +129,8 @@ func (a *App) UpdateAgent(
 	if err != nil {
 		return nil, err
 	}
+	unlock := a.lockAgentAuth(req.Msg.Id)
+	defer unlock()
 	existing, err := a.DB.GetAgent(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, publicDBError(err)
@@ -168,6 +170,9 @@ func (a *App) UpdateAgent(
 			Int64("agent_id", agent.ID).
 			Int("user_label_count", len(labels)).
 			Msg("Agent user labels replaced")
+	}
+	if !req.Msg.Enabled {
+		a.revokeAgentConnection(agent.ID)
 	}
 	if a.AgentTransports != nil {
 		a.AgentTransports.closeAgent(req.Msg.Id)
@@ -260,32 +265,21 @@ func (a *App) RotateAgentToken(
 }
 
 func (a *App) authenticateAgent(ctx context.Context, publicID string, authorization string) (db.Agent, error) {
-	if a.DB == nil {
-		return db.Agent{}, errors.New("agent registry requires a database")
-	}
 	publicID = strings.TrimSpace(publicID)
-	if publicID == "" {
-		return db.Agent{}, errors.New("agent id required")
+	invalid := errors.New("invalid agent credentials")
+	if a.DB == nil || publicID == "" || a.requireAgentClientCertificate(ctx, publicID) != nil {
+		return db.Agent{}, invalid
 	}
 	token := bearerToken(authorization)
 	if token == "" {
-		return db.Agent{}, errors.New("agent token required")
+		return db.Agent{}, invalid
 	}
 	agent, err := a.DB.GetAgentByPublicID(ctx, publicID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return db.Agent{}, errors.New("agent is not registered")
+	if err != nil || agent.Enabled == 0 || subtle.ConstantTimeCompare([]byte(hashAgentToken(token)), []byte(agent.TokenHash)) != 1 {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			log.Error().Err(err).Msg("Agent registry lookup failed")
 		}
-		return db.Agent{}, err
-	}
-	if agent.Enabled == 0 {
-		return db.Agent{}, errors.New("agent is disabled")
-	}
-	if subtle.ConstantTimeCompare([]byte(hashAgentToken(token)), []byte(agent.TokenHash)) != 1 {
-		return db.Agent{}, errors.New("invalid agent token")
-	}
-	if err := a.requireAgentClientCertificate(ctx, publicID); err != nil {
-		return db.Agent{}, err
+		return db.Agent{}, invalid
 	}
 	return agent, nil
 }

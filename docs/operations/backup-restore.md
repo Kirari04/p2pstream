@@ -22,6 +22,8 @@ Use the [backup utility](https://github.com/Kirari04/p2pstream/blob/main/scripts
 
    The utility stops the updater if running and rejects pending transactions. Before stopping the server it compares the saved Compose settings and port bindings with the containers and validates the restore configuration against the journal. If the settings differ, persist shell overrides in `.env` and recreate the affected service using the intended configuration. Keep the generated override with a managed deployment. It verifies SQLite integrity, the pinned agent authority and management TLS credentials before stopping the server and again on the stopped volume. It records the database and TLS trust fingerprints, archives the mounted data and restarts the services it stopped. Use the matching release image and backup utility. The backup includes Compose inputs, the journal when present, image digests, the project name and SHA-256 checksums. Copy the completed directory off-host. Check service status after any interruption. A directory without `checksums.json` is incomplete.
 
+The archive includes `p2pstream.db.key` for databases with encrypted credentials. Keep a separate protected copy of this key. A missing or mismatched key prevents recovery of encrypted credentials.
+
 ## Restore onto a clean host
 
 For a local rollback, use [the dashboard recovery points](./server-updates#recovery) or [emergency restore](./server-updates#restore-when-the-server-is-offline) if the server is offline. For disaster recovery, use an empty deployment directory and a trusted backup. The utility refuses to overwrite an existing data volume or Compose project. Keep the old host offline to avoid concurrent writers and duplicate agent connections.
@@ -46,7 +48,9 @@ If restore fails, inspect the error and any partial files or volume before tryin
 
 ## Other installations
 
-For a binary installation, stop the server, archive the entire configured data directory with ownership and permissions, and save the exact binary and environment. Include SQLite WAL and shared-memory files, certificates, ACME and cache state. Restore into an empty directory with the matching binary and configuration. For custom Compose deployments, also preserve the actual volume mapping, image digests, ordered Compose files and environment. Save local-only images with `docker image save` if they cannot be pulled by digest.
+For a binary installation, stop the server, archive the entire configured data directory with ownership and permissions, and save the exact binary and environment. Include SQLite WAL and shared-memory files, certificates, ACME and cache state. Restore into an empty directory with the matching binary and configuration. If SQLite lives outside the data directory, back up the database, its WAL and shared-memory files and its matching `.key` file separately. Restore the key with mode `0600` and the server’s file ownership before startup.
+
+For custom Compose deployments, also preserve the actual volume mapping, image digests, ordered Compose files and environment. Save local-only images with `docker image save` if they cannot be pulled by digest.
 
 ## Verification
 

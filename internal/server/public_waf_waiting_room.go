@@ -15,6 +15,8 @@ type publicWaitingRoomRuntime struct {
 	queue           []string
 	queueHead       int
 	queueIndex      map[string]int
+	lastSeen        map[string]time.Time
+	pollGrace       time.Duration
 	queued          map[string]time.Time
 	admitted        map[string]time.Time
 	admissionTokens float64
@@ -24,16 +26,26 @@ type publicWaitingRoomRuntime struct {
 func newPublicWaitingRoomRuntime() *publicWaitingRoomRuntime {
 	return &publicWaitingRoomRuntime{
 		queueIndex: make(map[string]int),
+		lastSeen:   make(map[string]time.Time),
 		queued:     make(map[string]time.Time),
 		admitted:   make(map[string]time.Time),
 	}
+}
+
+func (rt *publicWaitingRoomRuntime) admittedRequest(w *publicWAF, rule publicWafRuleConfig, listener publicListenerConfig, r *http.Request, now time.Time) bool {
+	cookie, err := r.Cookie(wafCookieName(rule.ID, publicWafAdmissionCookieKind))
+	if err != nil {
+		return false
+	}
+	payload, ok := w.verifyCookieValueLocked(cookie.Value, now)
+	return ok && rt.admitted[payload.SessionID].After(now) && w.publicWafCookieMatchesRequest(payload, r, rule, listener, publicWafAdmissionCookieKind)
 }
 
 func (rt *publicWaitingRoomRuntime) evaluateLocked(w *publicWAF, rule publicWafRuleConfig, listener publicListenerConfig, r *http.Request, now time.Time, automaticActive bool) (publicWafDecision, bool) {
 	if rt == nil {
 		rt = newPublicWaitingRoomRuntime()
 	}
-	if w.validRuleCookieLocked(r, rule, listener, publicWafAdmissionCookieKind, now) {
+	if rt.admittedRequest(w, rule, listener, r, now) {
 		return publicWafDecision{}, true
 	}
 	sessionID := ""
@@ -47,6 +59,11 @@ func (rt *publicWaitingRoomRuntime) evaluateLocked(w *publicWAF, rule publicWafR
 	if queueTimeout <= 0 {
 		queueTimeout = defaultWafWaitingRoomQueueTimeout
 	}
+	poll := time.Duration(rule.WaitingRoom.QueuePollIntervalMillis) * time.Millisecond
+	if poll <= 0 {
+		poll = defaultWafWaitingRoomPollInterval
+	}
+	rt.pollGrace = 3 * max(poll, time.Second)
 	rt.pruneLocked(now, queueTimeout)
 	if _, ok := rt.queued[sessionID]; !ok {
 		if len(rt.queued) >= maxWafWaitingRoomQueuedSessions {
@@ -68,6 +85,7 @@ func (rt *publicWaitingRoomRuntime) evaluateLocked(w *publicWAF, rule publicWafR
 		}
 		rt.enqueueLocked(sessionID, now)
 	}
+	rt.lastSeen[sessionID] = now
 	position := rt.positionLocked(sessionID)
 	queueCookie := w.signedRuleCookie(rule, listener, r, publicWafQueueCookieKind, sessionID, queueTimeout, now)
 	if rt.canAdmitLocked(rule, now, sessionID) {
@@ -76,6 +94,7 @@ func (rt *publicWaitingRoomRuntime) evaluateLocked(w *publicWAF, rule publicWafR
 			admissionTTL = defaultWafWaitingRoomAdmissionTTL
 		}
 		delete(rt.queued, sessionID)
+		delete(rt.lastSeen, sessionID)
 		rt.removeFromQueueLocked(sessionID)
 		rt.admitted[sessionID] = now.Add(admissionTTL)
 		return publicWafDecision{
@@ -127,10 +146,11 @@ func (rt *publicWaitingRoomRuntime) pruneLocked(now time.Time, queueTimeout time
 			rt.queueHead++
 			continue
 		}
-		if now.Sub(enqueuedAt) <= queueTimeout {
+		if now.Sub(enqueuedAt) <= queueTimeout && (rt.pollGrace <= 0 || now.Sub(rt.lastSeen[sessionID]) <= rt.pollGrace) {
 			break
 		}
 		delete(rt.queued, sessionID)
+		delete(rt.lastSeen, sessionID)
 		delete(rt.queueIndex, sessionID)
 		rt.queue[rt.queueHead] = ""
 		rt.queueHead++
@@ -205,6 +225,7 @@ func (rt *publicWaitingRoomRuntime) enqueueLocked(sessionID string, now time.Tim
 		rt.queueIndex = make(map[string]int)
 	}
 	rt.queued[sessionID] = now
+	rt.lastSeen[sessionID] = now
 	rt.queueIndex[sessionID] = len(rt.queue)
 	rt.queue = append(rt.queue, sessionID)
 }
@@ -238,6 +259,7 @@ func (rt *publicWaitingRoomRuntime) compactQueueLocked() {
 }
 
 func writeWaitingRoomPage(w http.ResponseWriter, r *http.Request, decision publicWafDecision) {
+	setInterstitialHeaders(w.Header())
 	status := decision.StatusCode
 	if status == 0 {
 		status = http.StatusServiceUnavailable
@@ -274,9 +296,9 @@ func writeWaitingRoomPage(w http.ResponseWriter, r *http.Request, decision publi
 		}
 		statusURL += "?" + values.Encode()
 	}
-	if decision.Rule.WaitingRoomPageTemplateBody != "" {
+	if tmpl := decision.Rule.waitingRoomPage; tmpl != nil {
 		var rendered bytes.Buffer
-		err := renderPublicHTMLTemplate(&rendered, decision.Rule.WaitingRoomPageTemplateBody, map[string]any{
+		err := tmpl.Execute(&rendered, map[string]any{
 			"queue_position":      strconv.FormatInt(decision.QueuePosition, 10),
 			"retry_after_seconds": strconv.Itoa(pollSeconds),
 			"host":                publicWafRequestHost(r),
@@ -342,7 +364,12 @@ func (a *App) servePublicWAFWaitingRoomStatusWithSnapshot(snap *publicProxySnaps
 	now := time.Now()
 	a.PublicWAF.mu.Lock()
 	defer a.PublicWAF.mu.Unlock()
-	if a.PublicWAF.validRuleCookieLocked(r, rule, listener, publicWafAdmissionCookieKind, now) {
+	runtime := a.PublicWAF.runtimeLocked(rule)
+	original := r.Clone(r.Context())
+	if u, err := url.ParseRequestURI(sanitizeWAFReturnTo(r.URL.Query().Get("return_to"))); err == nil {
+		original.URL = u
+	}
+	if runtime.waitingRoom.admittedRequest(a.PublicWAF, rule, listener, original, now) {
 		redirectTo := sanitizeWAFReturnTo(r.URL.Query().Get("return_to"))
 		redirectTo = strings.ReplaceAll(redirectTo, `\`, "/")
 		redirectURL, err := url.Parse(redirectTo)
@@ -353,13 +380,13 @@ func (a *App) servePublicWAFWaitingRoomStatusWithSnapshot(snap *publicProxySnaps
 		}
 		return publicWafDecision{Rule: rule, Listener: listener, Action: publicWafActionWaitingRoom, StatusCode: http.StatusSeeOther, ChallengeKind: publicWafActionWaitingRoom}
 	}
-	runtime := a.PublicWAF.runtimeLocked(rule)
 	sessionID := ""
-	if payload, ok := a.PublicWAF.queueCookiePayloadLocked(r, rule, listener, now); ok {
+	if payload, ok := a.PublicWAF.queueCookiePayloadLocked(original, rule, listener, now); ok {
 		sessionID = payload.SessionID
 	}
 	position := int64(0)
-	if sessionID != "" {
+	if _, ok := runtime.waitingRoom.queued[sessionID]; ok {
+		runtime.waitingRoom.lastSeen[sessionID] = now
 		position = runtime.waitingRoom.positionLocked(sessionID)
 	}
 	decision := publicWafDecision{

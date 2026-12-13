@@ -61,17 +61,21 @@ func TestEnvironmentProxyOnlyPassesConnectResponseTypes(t *testing.T) {
 
 func TestEnvironmentProxyRequestStripsCredentialsAndConnectionHeaders(t *testing.T) {
 	src := http.Header{
-		"Content-Type":   {"application/json"},
-		"Cookie":         {"p2pstream_session=local"},
-		"Authorization":  {"Bearer local-token"},
-		"Connection":     {"X-Internal-Hop"},
-		"X-Internal-Hop": {"private-hop-value"},
+		"Content-Type":            {"application/json"},
+		"Cookie":                  {"p2pstream_session=local"},
+		"Authorization":           {"Bearer local-token"},
+		"Origin":                  {"https://local.test"},
+		"Sec-Fetch-Site":          {"same-origin"},
+		"X-P2pstream-Setup-Token": {"local"},
+		"X-Forwarded-For":         {"192.0.2.1"},
+		"Connection":              {"X-Internal-Hop"},
+		"X-Internal-Hop":          {"private-hop-value"},
 	}
 	got := cloneEnvironmentProxyHeader(src)
 	if got.Get("Content-Type") != "application/json" {
 		t.Fatalf("Content-Type = %q", got.Get("Content-Type"))
 	}
-	for _, name := range []string{"Cookie", "Authorization", "Connection", "X-Internal-Hop"} {
+	for _, name := range []string{"Cookie", "Authorization", "Connection", "X-Internal-Hop", "Origin", "Sec-Fetch-Site", "X-P2PStream-Setup-Token", "X-Forwarded-For"} {
 		if values := got.Values(name); len(values) != 0 {
 			t.Fatalf("%s leaked to environment request: %v", name, values)
 		}

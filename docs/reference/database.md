@@ -24,6 +24,12 @@ So the default Compose database path is:
 
 SQLite is opened with WAL journal mode, synchronous normal, busy timeout `10000` ms, foreign keys enabled, and private cache.
 
+## Credential encryption
+
+On first open, p2pstream generates a private 32-byte key alongside the database and encrypts existing environment tokens, upstream credentials and request header values, DNS tokens, CAPTCHA secrets, the WAF signing secret, and the MaxMind license key. The key path is the SQLite filename with `.key` appended. Keep its mode at `0600`. Use a private `0700` directory for a custom database path.
+
+Store the matching key securely with a separate backup. A database copy alone cannot recover those secrets. A full volume archive includes the key and must be protected as carefully as plaintext credentials. Use the pre-upgrade backup if rolling back to a version without encryption.
+
 ## Validation Rules
 
 - Backups should include `p2pstream.db`, `p2pstream.db-wal`, and `p2pstream.db-shm`.
@@ -63,6 +69,7 @@ Backup files:
 
 ```text
 p2pstream.db
+p2pstream.db.key
 p2pstream.db-wal
 p2pstream.db-shm
 certs/

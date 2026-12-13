@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-var errInvalidData = errors.New("missing, corrupt or unrecognized database or agent credentials")
+var errInvalidData = errors.New("missing, corrupt or unrecognized database, database key or agent credentials")
 var errInvalidTLS = errors.New("management TLS certificate or key validation failed")
 var errIdentityChanged = errors.New("candidate database or management TLS identity changed during copy or startup")
 

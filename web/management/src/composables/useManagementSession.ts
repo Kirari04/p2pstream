@@ -10,7 +10,7 @@ type LogoutCallback = () => void;
 export function useManagementSession() {
   const setupState = ref<GetSetupStateResponse | null>(null);
   const currentUser = ref<User | null>(null);
-  const setupForm = ref({ username: "admin", password: "" });
+  const setupForm = ref({ token: "", username: "admin", password: "" });
   const loginForm = ref({ username: "admin", password: "" });
   const isLoading = ref(true);
   const isBusy = ref(false);
@@ -42,7 +42,9 @@ export function useManagementSession() {
       await localManagementClient.setupAdmin({
         username: setupForm.value.username,
         password: setupForm.value.password,
+        setupToken: setupForm.value.token.trim(),
       });
+      setupForm.value.token = "";
       await login(setupForm.value.username, setupForm.value.password);
       setupState.value = await localManagementClient.getSetupState({});
       await afterAuthenticated();

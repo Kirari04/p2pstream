@@ -604,7 +604,10 @@ func (r *observabilityRecorder) cleanup(ctx context.Context, now time.Time) {
 	a.observabilityLastCleanup = now
 	a.observabilityMu.Unlock()
 
-	cutoff := now.AddDate(0, 0, -a.observabilityRetentionDays())
+	if _, err := a.DB.ExecContext(ctx, "DELETE FROM sessions WHERE julianday(expires_at)<=julianday('now')"); err != nil {
+		log.Warn().Err(err).Msg("Failed to prune sessions")
+	}
+	cutoff := now.UTC().AddDate(0, 0, -a.observabilityRetentionDays())
 	cutoffBucketUnixMillis := rollupBucketUnixMillis(cutoff)
 	if err := a.DB.DeleteProxyRequestRollupsBefore(ctx, cutoffBucketUnixMillis); err != nil {
 		log.Warn().Err(err).Msg("Failed to clean up old proxy request rollups")
@@ -647,6 +650,11 @@ func (r *observabilityRecorder) cleanup(ctx context.Context, now time.Time) {
 		if deleted < observabilityRowCapDeleteBatchRows {
 			break
 		}
+		if i+1 == observabilityRowCapDeleteMaxBatches {
+			a.observabilityMu.Lock()
+			a.observabilityLastCleanup = time.Time{}
+			a.observabilityMu.Unlock()
+		}
 	}
 	for i := 0; i < observabilityRowCapDeleteMaxBatches; i++ {
 		deleted, err := a.DB.DeleteOldestAgentStatsOverLimit(ctx, db.DeleteOldestAgentStatsOverLimitParams{
@@ -659,6 +667,11 @@ func (r *observabilityRecorder) cleanup(ctx context.Context, now time.Time) {
 		}
 		if deleted < observabilityRowCapDeleteBatchRows {
 			break
+		}
+		if i+1 == observabilityRowCapDeleteMaxBatches {
+			a.observabilityMu.Lock()
+			a.observabilityLastCleanup = time.Time{}
+			a.observabilityMu.Unlock()
 		}
 	}
 }

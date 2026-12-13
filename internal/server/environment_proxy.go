@@ -48,6 +48,7 @@ var allowedEnvironmentProxyMethods = map[string]struct{}{
 	"RotateAgentToken":                  {},
 	"CreateManagementAccessToken":       {},
 	"ListManagementAccessTokens":        {},
+	"SetManagementAccessTokenEnabled":   {},
 	"DeleteManagementAccessToken":       {},
 	"CreatePublicListener":              {},
 	"UpdatePublicListener":              {},
@@ -158,6 +159,15 @@ func (a *App) environmentProxyHandler() http.Handler {
 			writeConnectError(w, connect.CodeInvalidArgument, "environment proxy only accepts POST requests")
 			return
 		}
+		if len(r.Header.Values("Content-Type")) != 1 || !isEnvironmentProxyResponseContentTypeAllowed(r.Header.Get("Content-Type")) {
+			writeConnectError(w, connect.CodeInvalidArgument, "unsupported request content type")
+			return
+		}
+		if r.ContentLength > managementRPCMaxMessageBytes {
+			writeConnectError(w, connect.CodeResourceExhausted, "request too large")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, managementRPCMaxMessageBytes)
 		env, err := a.DB.GetEnvironment(r.Context(), envID)
 		if err != nil {
 			writeConnectError(w, connect.CodeNotFound, "environment not found")
@@ -186,7 +196,7 @@ func (a *App) environmentProxyHandler() http.Handler {
 			return
 		}
 		defer resp.Body.Close()
-		if !isEnvironmentProxyResponseContentTypeAllowed(resp.Header.Get("Content-Type")) {
+		if len(resp.Header.Values("Content-Type")) != 1 || !isEnvironmentProxyResponseContentTypeAllowed(resp.Header.Get("Content-Type")) {
 			writeConnectError(w, connect.CodeUnavailable, "environment returned an unsupported response content type")
 			return
 		}
@@ -244,7 +254,7 @@ func environmentProxyMethod(procedurePath string) (string, bool) {
 
 func environmentManagementOrigin(rawURL string) (string, string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" || parsed.User != nil {
 		return "", "", errors.New("environment management URL must be an absolute HTTPS URL")
 	}
 	if !strings.EqualFold(parsed.Scheme, "https") {
@@ -277,6 +287,7 @@ func (a *App) environmentHTTPClient(row db.Environment) (*http.Client, error) {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("default transport is %T, want *http.Transport", http.DefaultTransport))
 		}
 		transport := base.Clone()
+		transport.DisableKeepAlives = true
 		transport.TLSClientConfig = tlsConfig
 		transport.ResponseHeaderTimeout = environmentResponseHeaderTimeout(row)
 		rt = transport
@@ -309,7 +320,8 @@ func (rt environmentAgentRoundTripper) RoundTrip(req *http.Request) (*http.Respo
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("environment agent transport requires a selected agent"))
 	}
 	agent := rt.app.AgentHub.connectedByID(rt.env.AgentID.Int64)
-	if agent == nil {
+	registered, err := rt.app.DB.GetAgent(req.Context(), rt.env.AgentID.Int64)
+	if err != nil || registered.Enabled == 0 || agent == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, errors.New("selected environment agent is not connected"))
 	}
 	tlsConfig, err := trustedEnvironmentTLSConfig(rt.env.ManagementUrl, rt.env.TrustedCertificatePem, rt.env.TrustedCertificateSha256)
@@ -352,7 +364,8 @@ func (a *App) discoverEnvironmentCertificateViaAgent(ctx context.Context, row db
 		return nil, "", connect.NewError(connect.CodeFailedPrecondition, errors.New("environment agent transport requires a selected agent"))
 	}
 	agent := a.AgentHub.connectedByID(row.AgentID.Int64)
-	if agent == nil {
+	registered, err := a.DB.GetAgent(ctx, row.AgentID.Int64)
+	if err != nil || registered.Enabled == 0 || agent == nil {
 		return nil, "", connect.NewError(connect.CodeUnavailable, errors.New("selected environment agent is not connected"))
 	}
 	if timeout <= 0 {
@@ -416,7 +429,14 @@ func cloneEnvironmentProxyHeader(src http.Header) http.Header {
 	dst := make(http.Header, len(src))
 	connectionHeaders := environmentConnectionHeaderNames(src)
 	for k, values := range src {
-		if isHopByHopHeader(k) || environmentHeaderNameInSet(k, connectionHeaders) || strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "Authorization") {
+		// Only forward RPC metadata. Local origin, client identity and credentials
+		// have already been checked and must not cross the trust boundary.
+		switch strings.ToLower(k) {
+		case "content-type", "content-encoding", "accept", "accept-encoding", "connect-protocol-version", "connect-timeout-ms", "connect-content-encoding", "connect-accept-encoding", "user-agent", "x-user-agent":
+		default:
+			continue
+		}
+		if environmentHeaderNameInSet(k, connectionHeaders) {
 			continue
 		}
 		dst[k] = append([]string(nil), values...)
@@ -427,7 +447,7 @@ func cloneEnvironmentProxyHeader(src http.Header) http.Header {
 func copyEnvironmentProxyHeader(dst http.Header, src http.Header) {
 	connectionHeaders := environmentConnectionHeaderNames(src)
 	for k, values := range src {
-		if isHopByHopHeader(k) || environmentHeaderNameInSet(k, connectionHeaders) || isEnvironmentBrowserStateHeader(k) {
+		if isHopByHopHeader(k) || environmentHeaderNameInSet(k, connectionHeaders) || !environmentResponseHeaderAllowed(k) {
 			continue
 		}
 		for _, value := range values {
@@ -454,13 +474,12 @@ func environmentHeaderNameInSet(name string, names map[string]struct{}) bool {
 	return ok
 }
 
-func isEnvironmentBrowserStateHeader(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "set-cookie", "set-cookie2", "clear-site-data", "location", "content-security-policy", "content-security-policy-report-only", "content-disposition", "refresh":
+func environmentResponseHeaderAllowed(name string) bool {
+	switch strings.ToLower(name) {
+	case "content-type", "content-encoding", "connect-content-encoding", "connect-accept-encoding", "grpc-status", "grpc-message", "vary":
 		return true
-	default:
-		return false
 	}
+	return false
 }
 
 func isHopByHopHeader(name string) bool {

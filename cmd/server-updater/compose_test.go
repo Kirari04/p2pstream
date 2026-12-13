@@ -40,6 +40,7 @@ func TestComposeAutoSetup(t *testing.T) {
 	t.Setenv("P2PSTREAM_IMAGE", image)
 	t.Setenv("P2PSTREAM_UPDATER_REPLICAS", "1")
 	t.Setenv("MANAGEMENT_BIND_ADDRESS", "0.0.0.0")
+	t.Setenv("MANAGEMENT_SETUP_TOKEN", "")
 	if err = os.WriteFile(".env", []byte("P2PSTREAM_IMAGE="+image+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,11 @@ func TestComposeAutoSetup(t *testing.T) {
 		return v
 	}
 	password := uuid.NewString()
-	rpc("SetupAdmin", map[string]string{"username": "fixture", "password": password})
+	token, err := fixtureCompose("exec", "-T", "p2pstream", "cat", "/data/setup-token")
+	if err != nil || token == "" {
+		t.Fatal("missing first-run setup token", err)
+	}
+	rpc("SetupAdmin", map[string]string{"username": "fixture", "password": password, "setupToken": token})
 	rpc("Login", map[string]string{"username": "fixture", "password": password})
 	status := func() map[string]any { return rpc("ServerUpdates", map[string]string{"action": "status"}) }
 	result := status()
@@ -416,9 +421,10 @@ func TestCandidateRejectsWritesOnWrongControlVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	transaction := uuid.NewString()
+	setupToken := uuid.NewString()
 	_, err := docker("run", "--pull", "never", "--name", name, "-d", "--read-only", "--tmpfs", "/tmp",
 		"-p", "127.0.0.1::8081", "--mount", "type=bind,source="+control+",target="+controlTarget+",readonly",
-		"-e", "P2PSTREAM_UPDATE_TRANSACTION="+transaction, image)
+		"-e", "P2PSTREAM_UPDATE_TRANSACTION="+transaction, "-e", "MANAGEMENT_SETUP_TOKEN="+setupToken, image)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +434,7 @@ func TestCandidateRejectsWritesOnWrongControlVolume(t *testing.T) {
 		t.Fatal("missing loopback port", err)
 	}
 	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	body, err := json.Marshal(map[string]string{"username": "fixture", "password": uuid.NewString()})
+	body, err := json.Marshal(map[string]string{"username": "fixture", "password": uuid.NewString(), "setupToken": setupToken})
 	if err != nil {
 		t.Fatal(err)
 	}

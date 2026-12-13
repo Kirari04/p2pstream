@@ -6,6 +6,10 @@
 **/.local-dev/
 **/*.db
 **/*.db-*
+**/*.key
+**/.db-key-*
+**/setup-token
+**/.setup-token-*
 **/certs/
 bin/
 tmp/

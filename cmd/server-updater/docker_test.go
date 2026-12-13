@@ -192,6 +192,9 @@ volumes:
 		_, err := docker("run", "--rm", "--network", "none", "--user", "0", "--mount", "source="+broken.Volume+",target=/data", image, "mv", from, to)
 		must(err)
 	}
+	move("/data/p2pstream.db.key", "/data/lost-db-key")
+	reject("database key")
+	move("/data/lost-db-key", "/data/p2pstream.db.key")
 	move("/data/certs/management", "/data/lost-tls")
 	reject("management TLS")
 	move("/data/lost-tls", "/data/certs/management")

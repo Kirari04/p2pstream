@@ -243,18 +243,9 @@ func (r *ClientIdentityResolver) resolveSource(header http.Header, source truste
 	if len(values) == 0 {
 		return netip.Addr{}, ClientIdentityUnknownMissingHeader
 	}
-	bytes := 0
-	for _, value := range values {
-		bytes += len(value)
-	}
-	bytes += len(values) - 1
-	if bytes > r.maxHeaderBytes {
-		return netip.Addr{}, ClientIdentityUnknownMalformedHeader
-	}
-
 	switch source.headerMode {
 	case TrustedProxyHeaderSingleIP:
-		if len(values) != 1 || strings.Contains(values[0], ",") {
+		if len(values) != 1 || len(values[0]) > r.maxHeaderBytes || strings.Contains(values[0], ",") {
 			return netip.Addr{}, ClientIdentityUnknownMalformedHeader
 		}
 		addr, ok := parseBareIP(values[0])
@@ -263,22 +254,30 @@ func (r *ClientIdentityResolver) resolveSource(header http.Header, source truste
 		}
 		return addr, ""
 	case TrustedProxyHeaderTrustedChain:
-		hops := make([]netip.Addr, 0, min(r.maxHops, len(values)+1))
-		for _, value := range values {
-			for _, rawHop := range strings.Split(value, ",") {
-				if len(hops) == r.maxHops {
+		// Only the suffix appended by trusted hops can establish identity.
+		trusted, scanned := 0, 0
+		for i := len(values) - 1; i >= 0; i-- {
+			line := values[i]
+			for {
+				pos := strings.LastIndexByte(line, ',')
+				raw := line[pos+1:]
+				scanned += len(raw)
+				hop, ok := parseBareIP(raw)
+				if !ok || scanned > r.maxHeaderBytes {
 					return netip.Addr{}, ClientIdentityUnknownMalformedHeader
 				}
-				hop, ok := parseBareIP(rawHop)
-				if !ok {
+				if !prefixesContain(source.chainTrusted, hop) {
+					return hop, ""
+				}
+				trusted++
+				if trusted > r.maxHops {
 					return netip.Addr{}, ClientIdentityUnknownMalformedHeader
 				}
-				hops = append(hops, hop)
-			}
-		}
-		for i := len(hops) - 1; i >= 0; i-- {
-			if !prefixesContain(source.chainTrusted, hops[i]) {
-				return hops[i], ""
+				scanned++
+				if pos < 0 {
+					break
+				}
+				line = line[:pos]
 			}
 		}
 		return netip.Addr{}, ClientIdentityUnknownNoUntrustedHop

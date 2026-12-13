@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"p2pstream/internal/agentupdateauthority"
+	"p2pstream/internal/db"
 	"p2pstream/internal/server"
 )
 
@@ -58,12 +59,12 @@ func checkServerData(path string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	db, err := sql.Open("sqlite3", u.String())
+	database, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return "", err
 	}
-	defer db.Close()
-	tx, err := db.Begin()
+	defer database.Close()
+	tx, err := database.Begin()
 	if err != nil {
 		return "", err
 	}
@@ -71,6 +72,9 @@ func checkServerData(path string) (string, error) {
 	var result string
 	if err = tx.QueryRow("PRAGMA quick_check").Scan(&result); err != nil || result != "ok" {
 		return "", errors.New("server database failed SQLite integrity check")
+	}
+	if err := db.VerifyStoredSecrets(tx, path); err != nil {
+		return "", fmt.Errorf("cannot verify encrypted database credentials: %w", err)
 	}
 	if err := checkStoredAuthority(tx, filepath.Join(filepath.Dir(path), "agent-update-management-authority.json")); err != nil {
 		return "", fmt.Errorf("cannot verify agent update credentials: %w", err)
