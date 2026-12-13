@@ -601,6 +601,28 @@ func TestLoadValidatesManagementTLSFiles(t *testing.T) {
 	})
 }
 
+func TestUpgradePreservesManagementMode(t *testing.T) {
+	for _, tc := range []struct{ env, publicURL, want string }{
+		{"", "", "development"},
+		{"", "http://example.test", "development"},
+		{"production", "", "production"},
+		{"", "https://example.test", "production"},
+	} {
+		isolatedConfigTestDir(t)
+		unsetEnv(t, "ENV")
+		if tc.env != "" {
+			t.Setenv("ENV", tc.env)
+		}
+		t.Setenv("MANAGEMENT_TLS_MODE", "off")
+		t.Setenv("MANAGEMENT_ALLOW_INSECURE_HTTP", "true")
+		t.Setenv("MANAGEMENT_PUBLIC_URL", tc.publicURL)
+		cfg, err := Load()
+		if err != nil || cfg.Env != tc.want {
+			t.Fatalf("mode %+v: %v, %v", tc, cfg, err)
+		}
+	}
+}
+
 func isolatedConfigTestDir(t *testing.T) string {
 	t.Helper()
 	workDir := t.TempDir()

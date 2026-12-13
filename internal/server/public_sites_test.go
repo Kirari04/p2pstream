@@ -410,7 +410,11 @@ func TestPublicSiteTLSCoverageExplainsWildcardApexGap(t *testing.T) {
 }
 
 func TestPublicTLSSelectorWildcardMatchesExactlyOneLabel(t *testing.T) {
-	wildcard, fallback := &tls.Certificate{}, &tls.Certificate{}
+	wildcard := &tls.Certificate{}
+	fallback, err := generateFallbackCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
 	selector := &publicTLSSelector{wildcard: []publicWildcardCertificate{{pattern: "*.example.com", suffix: ".example.com", cert: wildcard}}, fallback: fallback}
 	for host, want := range map[string]*tls.Certificate{"a.example.com": wildcard, "example.com": fallback, "a.b.example.com": fallback} {
 		got, err := selector.GetCertificate(&tls.ClientHelloInfo{ServerName: host})

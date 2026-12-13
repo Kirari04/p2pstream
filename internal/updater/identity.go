@@ -137,6 +137,9 @@ func BootstrapHost(options BootstrapOptions) (PublicIdentities, error) {
 	if err := pinBootstrapState(paths, initialVersionFloor, !options.Reenroll, 0, gid); err != nil {
 		return PublicIdentities{}, err
 	}
+	// Fresh enrollments pin the management CA. Host repair keeps the
+	// policy already stored with the deployment's identity.
+	options.Config.PinManagementCA = true
 	if err := pinHostConfig(paths.ConfigPath, options.Config, 0, gid); err != nil {
 		return PublicIdentities{}, err
 	}
@@ -161,10 +164,7 @@ func BootstrapHost(options BootstrapOptions) (PublicIdentities, error) {
 		return PublicIdentities{}, err
 	}
 	tokenPath := filepath.Join(filepath.Dir(paths.ConfigPath), "enrollment.token")
-	if err := atomicWrite(tokenPath, []byte(options.EnrollmentToken+"\n"), 0640); err != nil {
-		return PublicIdentities{}, err
-	}
-	if err := os.Chown(tokenPath, 0, gid); err != nil {
+	if err := atomicWriteOwned(tokenPath, []byte(options.EnrollmentToken+"\n"), 0640, 0, gid); err != nil {
 		return PublicIdentities{}, err
 	}
 	return PublicIdentities{WorkerPublicKey: worker, ActivatorPublicKey: activator}, nil
@@ -266,15 +266,13 @@ func pinHostConfig(path string, config HostConfig, owner, group int) error {
 	existing, err := LoadHostConfig(path)
 	switch {
 	case err == nil:
+		config.PinManagementCA = existing.PinManagementCA
 		if existing != config {
 			return errors.New("refusing to replace pinned updater repository, management origin, or agent identity during bootstrap")
 		}
 		return requireProtectedRegularFile(path, 0640, owner, group)
 	case errors.Is(err, os.ErrNotExist):
-		if err := atomicJSON(path, config, 0640); err != nil {
-			return err
-		}
-		return os.Chown(path, owner, group)
+		return atomicJSONOwned(path, config, 0640, owner, group)
 	default:
 		return err
 	}
@@ -339,10 +337,7 @@ func ensureIdentity(privatePath, publicPath string, uid, gid int) (string, error
 	if err != nil {
 		return "", err
 	}
-	if err := atomicWrite(publicPath, []byte(encoded+"\n"), 0644); err != nil {
-		return "", err
-	}
-	if err := os.Chown(publicPath, uid, gid); err != nil {
+	if err := atomicWriteOwned(publicPath, []byte(encoded+"\n"), 0644, uid, gid); err != nil {
 		return "", err
 	}
 	return encoded, nil

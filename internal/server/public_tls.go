@@ -185,6 +185,9 @@ func (s *publicTLSSelector) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Cer
 			}
 		}
 	}
+	if !publicFallbackCertificateFresh(s.fallback, time.Now()) {
+		return cachedFallbackCertificate()
+	}
 	return s.fallback, nil
 }
 

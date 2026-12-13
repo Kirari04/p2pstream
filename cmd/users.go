@@ -35,7 +35,7 @@ var usersCmd = &cobra.Command{
 
 var usersResetPasswordCmd = &cobra.Command{
 	Use:           "reset-password USERNAME",
-	Short:         "Reset a management user password in the local database",
+	Short:         "Reset a password and revoke the user’s sessions and all management API tokens",
 	Args:          cobra.ExactArgs(1),
 	SilenceErrors: true,
 	SilenceUsage:  true,
@@ -136,11 +136,16 @@ func runResetPassword(ctx context.Context, opts resetPasswordOptions) error {
 	if err != nil {
 		return fmt.Errorf("failed to revoke sessions for user %q: %w", username, err)
 	}
+	// These credentials have no user ownership. Password recovery must
+	// invalidate previously issued bearer credentials as well as sessions.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM management_access_tokens"); err != nil {
+		return fmt.Errorf("revoke management API tokens: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("failed to commit password reset: %w", err)
 	}
 
-	fmt.Fprintf(stdout, "Password reset for user %q; revoked %d active session(s).\n", username, revokedSessions)
+	fmt.Fprintf(stdout, "Password reset for user %q; revoked %d active session(s) and all management API tokens.\n", username, revokedSessions)
 	return nil
 }
 

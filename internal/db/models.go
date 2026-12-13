@@ -824,6 +824,11 @@ type Session struct {
 	RevokedAt  sql.NullTime `json:"revoked_at"`
 }
 
+type SqliteSequence struct {
+	Name sql.NullString `json:"name"`
+	Seq  sql.NullInt64  `json:"seq"`
+}
+
 type User struct {
 	ID           int64        `json:"id"`
 	Username     string       `json:"username"`

@@ -210,6 +210,7 @@ type publicTLSCertificateConfig struct {
 }
 
 type publicProxySnapshot struct {
+	gatewayCookies         map[string]bool
 	AccessProviders        map[int64]publicAccessProviderConfig
 	AccessPolicies         map[int64]publicAccessPolicyConfig
 	AccessHeaderNames      []string
@@ -608,7 +609,7 @@ func (a *App) proxyRouteTargetRequest(w http.ResponseWriter, r *http.Request, re
 	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(proxyReq *httputil.ProxyRequest) {
-			removePublicManagementSessionCookie(proxyReq.Out.Header)
+			removeGatewayCookies(proxyReq.Out.Header, resolution.Snapshot)
 			applyUpstreamTargetRequestConfig(proxyReq.Out, resolution.Target)
 			applyTrustedForwardedHeaders(proxyReq.Out, proxyReq.In, resolution.Listener)
 			applyTrustedPublicAccessHeaders(proxyReq.Out, proxyReq.In)
@@ -703,7 +704,7 @@ func (a *App) proxyRouteTargetRequest(w http.ResponseWriter, r *http.Request, re
 				return
 			}
 			if agent != nil && requestContextCanceled(r.Context(), err) {
-				log.Debug().Err(err).Str("req_id", id.String()).Msg("Agent target proxy cancelled by client")
+				log.Debug().Err(safeProxyError(err)).Str("req_id", id.String()).Msg("Agent target proxy cancelled by client")
 				statusCode = http.StatusGatewayTimeout
 				errorKind = "client_cancelled"
 				return
@@ -716,7 +717,7 @@ func (a *App) proxyRouteTargetRequest(w http.ResponseWriter, r *http.Request, re
 					http.Error(w, "Service Unavailable", statusCode)
 					return
 				}
-				log.Error().Err(err).Str("target", resolution.Target.Name).Msg("Direct target proxy failed")
+				log.Error().Err(safeProxyError(err)).Str("target", resolution.Target.Name).Msg("Direct target proxy failed")
 				if r.Context().Err() == nil && !errors.Is(err, context.Canceled) {
 					a.markPublicRouteTargetPassiveFailure(resolution.Target.ID, err)
 				}
@@ -739,7 +740,7 @@ func (a *App) proxyRouteTargetRequest(w http.ResponseWriter, r *http.Request, re
 				finalAgent = retryResult.FinalAgent
 				selectedAgentID = sql.NullInt64{Int64: finalAgent.AgentID, Valid: true}
 			}
-			logger := log.Error().Err(err).Str("req_id", id.String())
+			logger := log.Error().Err(safeProxyError(err)).Str("req_id", id.String())
 			if finalAgent != nil {
 				logger = logger.Str("agent", finalAgent.PublicID)
 			}
@@ -2069,6 +2070,14 @@ func normalizeRequestHost(host string) string {
 		return normalizeBareRequestHost(host[:idx])
 	}
 	return normalizeBareRequestHost(host)
+}
+
+func safeProxyError(err error) error {
+	var upstream *url.Error
+	if errors.As(err, &upstream) {
+		return errors.New("upstream URL request failed")
+	}
+	return err
 }
 
 func normalizeBareRequestHost(host string) string {

@@ -23,6 +23,10 @@ const (
 
 func TestResetPasswordFromEnvRevokesSessions(t *testing.T) {
 	dbPath, tokenHash := seedResetPasswordUser(t, "admin")
+	seed := openResetPasswordTestDB(t, dbPath)
+	if _, err := seed.CreateManagementAccessToken(context.Background(), db.CreateManagementAccessTokenParams{Name: "test", TokenHash: "example", Enabled: 1}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("RESET_PASSWORD", resetNewPassword)
 
 	var out bytes.Buffer
@@ -50,8 +54,11 @@ func TestResetPasswordFromEnvRevokesSessions(t *testing.T) {
 	if !sessionRevoked(t, database, tokenHash) {
 		t.Fatal("expected reset to revoke existing session")
 	}
+	if tokens, err := database.ListManagementAccessTokens(context.Background()); err != nil || len(tokens) != 0 {
+		t.Fatalf("tokens survived password reset: %v", err)
+	}
 	output := out.String()
-	if !strings.Contains(output, `Password reset for user "admin"; revoked 1 active session(s).`) {
+	if !strings.Contains(output, `Password reset for user "admin"; revoked 1 active session(s) and all management API tokens.`) {
 		t.Fatalf("unexpected output: %q", output)
 	}
 	if strings.Contains(output, resetNewPassword) || strings.Contains(output, user.PasswordHash) {

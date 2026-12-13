@@ -51,6 +51,7 @@ const tokenForm = reactive({
   name: "",
   expiresAtUnixMillis: null as number | null,
   enabled: true,
+  readOnly: false,
 });
 
 interface TokenRefreshSnapshot {
@@ -87,6 +88,12 @@ const tokenColumns = computed<DataTableColumns<ManagementAccessToken>>(() => [
     render: (token) => h("span", { class: "mono-text copy-xs" }, formatDate(token.lastUsedAtUnixMillis)),
   },
   {
+    title: "Access",
+    key: "access",
+    width: 110,
+    render: (token) => token.readOnly ? "Read only" : "Admin",
+  },
+  {
     title: "Status",
     key: "status",
     width: 140,
@@ -98,23 +105,30 @@ const tokenColumns = computed<DataTableColumns<ManagementAccessToken>>(() => [
   {
     title: "Actions",
     key: "actions",
-    width: 96,
+    width: 190,
     align: "right",
     render: (token) => h(
       DisabledHint,
       { disabled: Boolean(actionDisabledReason.value), reason: actionDisabledReason.value },
       {
-        default: () => h(
-          NButton,
-          {
+        default: () => h("div", { class: "layout-row space-xs" }, [
+          h(NButton, {
+            secondary: true,
+            size: "small",
+            disabled: Boolean(actionDisabledReason.value),
+            onClick: () => void runTokenAction(async () => {
+              await managementClient.setManagementAccessTokenEnabled({ id: token.id, enabled: !token.enabled });
+              await loadTokens();
+            }),
+          }, { default: () => token.enabled ? "Disable" : "Enable" }),
+          h(NButton, {
             secondary: true,
             size: "small",
             "aria-label": `Revoke ${diagnosticExcerpt(token.name, 48).text}`,
             disabled: Boolean(actionDisabledReason.value),
             onClick: () => void deleteToken(token),
-          },
-          { default: () => "Revoke" },
-        ),
+          }, { default: () => "Revoke" }),
+        ]),
       },
     ),
   },
@@ -187,11 +201,28 @@ function isTokenRefreshSnapshotCurrent(snapshot: TokenRefreshSnapshot): boolean 
 
 async function createToken() {
   await runTokenAction(async () => {
+    const snapshot = currentTokenRefreshSnapshot();
+    const { name, enabled, readOnly } = tokenForm;
+    // Older remote servers may ignore new protobuf fields. Keep the token
+    // disabled until the server confirms the requested access level.
+    const verifyScope = readOnly && snapshot.environmentId !== "0";
     const resp = await managementClient.createManagementAccessToken({
-      name: tokenForm.name,
-      enabled: tokenForm.enabled,
+      name,
+      enabled: enabled && !verifyScope,
+      readOnly,
       expiresAtUnixMillis: tokenExpiryMillis(),
     });
+    if (!isTokenRefreshSnapshotCurrent(snapshot)) return;
+    if (verifyScope) {
+      if (!resp.accessToken?.readOnly) {
+        await loadTokens(snapshot);
+        throw new Error("Upgrade the remote server to create read-only tokens. Revoke the disabled token before retrying.");
+      }
+      if (enabled) {
+        await managementClient.setManagementAccessTokenEnabled({ id: resp.accessToken.id, enabled: true });
+        if (!isTokenRefreshSnapshotCurrent(snapshot)) return;
+      }
+    }
     issuedToken.value = resp.token;
     isIssuedTokenVisible.value = false;
     issuedTokenWasCopied.value = false;
@@ -229,6 +260,7 @@ function openCreateTokenDrawer() {
   tokenForm.name = "";
   tokenForm.expiresAtUnixMillis = null;
   tokenForm.enabled = true;
+  tokenForm.readOnly = false;
   operationError.value = "";
   isCreateTokenDrawerOpen.value = true;
 }
@@ -359,7 +391,7 @@ function handleIssuedTokenModalUpdate(show: boolean) {
           :pagination="false"
           :bordered="false"
           :single-line="false"
-          :scroll-x="760"
+          :scroll-x="960"
           :loading="isLoading"
           size="small"
         />
@@ -406,6 +438,10 @@ function handleIssuedTokenModalUpdate(show: boolean) {
             />
             <span class="copy-xs muted-text">Optional. Tokens without an expiry remain valid until revoked.</span>
           </label>
+          <NCheckbox v-model:checked="tokenForm.readOnly" :disabled="Boolean(actionDisabledReason)">
+            Read only
+          </NCheckbox>
+          <p class="copy-xs muted-text">{{ tokenForm.readOnly ? "Allows status, dashboard and public configuration reads." : "Grants full administrator access." }}</p>
           <NCheckbox v-model:checked="tokenForm.enabled" :disabled="Boolean(actionDisabledReason)">
             Enable immediately
           </NCheckbox>

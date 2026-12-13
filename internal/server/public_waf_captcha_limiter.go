@@ -8,12 +8,14 @@ import (
 
 type publicWafCaptchaVerifyLimiter struct {
 	mu        sync.Mutex
+	aggregate map[string]*publicWafFixedWindowBucket
 	keys      map[string]*publicWafFixedWindowBucket
 	lastPrune time.Time
 }
 
 type publicWafReservedEndpointLimiter struct {
 	mu        sync.Mutex
+	aggregate map[string]*publicWafFixedWindowBucket
 	keys      map[string]*publicWafFixedWindowBucket
 	lastPrune time.Time
 }
@@ -25,11 +27,11 @@ type publicWafFixedWindowBucket struct {
 }
 
 func newPublicWafCaptchaVerifyLimiter() *publicWafCaptchaVerifyLimiter {
-	return &publicWafCaptchaVerifyLimiter{keys: make(map[string]*publicWafFixedWindowBucket)}
+	return &publicWafCaptchaVerifyLimiter{aggregate: make(map[string]*publicWafFixedWindowBucket), keys: make(map[string]*publicWafFixedWindowBucket)}
 }
 
 func newPublicWafReservedEndpointLimiter() *publicWafReservedEndpointLimiter {
-	return &publicWafReservedEndpointLimiter{keys: make(map[string]*publicWafFixedWindowBucket)}
+	return &publicWafReservedEndpointLimiter{aggregate: make(map[string]*publicWafFixedWindowBucket), keys: make(map[string]*publicWafFixedWindowBucket)}
 }
 
 func (l *publicWafCaptchaVerifyLimiter) allow(listenerID int64, ruleID int64, remoteIP string, now time.Time) (time.Duration, bool) {
@@ -43,7 +45,7 @@ func (l *publicWafCaptchaVerifyLimiter) allow(listenerID int64, ruleID int64, re
 	ipKey := fmt.Sprintf("ip:%d:%d:%s", listenerID, ruleID, remoteIP)
 	ruleKey := fmt.Sprintf("rule:%d:%d", listenerID, ruleID)
 	ipBucket := l.bucketLocked(ipKey, now)
-	ruleBucket := l.bucketLocked(ruleKey, now)
+	ruleBucket := aggregateBucket(l.aggregate, ruleKey, now)
 
 	ipRetryAfter, ipAllowed := ipBucket.canAllow(publicWafCaptchaVerifyIPLimit, publicWafCaptchaVerifyWindow, now)
 	ruleRetryAfter, ruleAllowed := ruleBucket.canAllow(publicWafCaptchaVerifyRuleLimit, publicWafCaptchaVerifyWindow, now)
@@ -96,6 +98,11 @@ func (l *publicWafCaptchaVerifyLimiter) pruneLocked(now time.Time) {
 		return
 	}
 	l.lastPrune = now
+	for key, b := range l.aggregate {
+		if now.Sub(b.lastSeenAt) > publicWafCaptchaVerifyIdleTTL {
+			delete(l.aggregate, key)
+		}
+	}
 	for key, bucket := range l.keys {
 		if bucket == nil || bucket.lastSeenAt.IsZero() || now.Sub(bucket.lastSeenAt) > publicWafCaptchaVerifyIdleTTL {
 			delete(l.keys, key)
@@ -106,7 +113,12 @@ func (l *publicWafCaptchaVerifyLimiter) pruneLocked(now time.Time) {
 func (l *publicWafCaptchaVerifyLimiter) evictOldestLocked() {
 	var oldestKey string
 	var oldestTime time.Time
+	sample := 0
 	for key, bucket := range l.keys {
+		if sample >= 16 {
+			break
+		}
+		sample++
 		if bucket == nil {
 			delete(l.keys, key)
 			return
@@ -139,7 +151,7 @@ func (l *publicWafReservedEndpointLimiter) allow(listenerID int64, path string, 
 	var pathBucket *publicWafFixedWindowBucket
 	if path != publicWafWaitingRoomStatusPath {
 		pathKey := fmt.Sprintf("reserved:path:%d:%s", listenerID, path)
-		pathBucket = l.bucketLocked(pathKey, now)
+		pathBucket = aggregateBucket(l.aggregate, pathKey, now)
 		pathRetryAfter, pathAllowed := pathBucket.canAllow(publicWafReservedEndpointPathLimit, publicWafReservedEndpointWindow, now)
 		if !pathAllowed {
 			return pathRetryAfter, false
@@ -174,6 +186,11 @@ func (l *publicWafReservedEndpointLimiter) pruneLocked(now time.Time) {
 		return
 	}
 	l.lastPrune = now
+	for key, b := range l.aggregate {
+		if now.Sub(b.lastSeenAt) > publicWafCaptchaVerifyIdleTTL {
+			delete(l.aggregate, key)
+		}
+	}
 	for key, bucket := range l.keys {
 		if bucket == nil || bucket.lastSeenAt.IsZero() || now.Sub(bucket.lastSeenAt) > publicWafReservedEndpointIdleTTL {
 			delete(l.keys, key)
@@ -184,7 +201,12 @@ func (l *publicWafReservedEndpointLimiter) pruneLocked(now time.Time) {
 func (l *publicWafReservedEndpointLimiter) evictOldestLocked() {
 	var oldestKey string
 	var oldestTime time.Time
+	sample := 0
 	for key, bucket := range l.keys {
+		if sample >= 16 {
+			break
+		}
+		sample++
 		if bucket == nil {
 			delete(l.keys, key)
 			return
@@ -197,6 +219,16 @@ func (l *publicWafReservedEndpointLimiter) evictOldestLocked() {
 	if oldestKey != "" {
 		delete(l.keys, oldestKey)
 	}
+}
+
+func aggregateBucket(buckets map[string]*publicWafFixedWindowBucket, key string, now time.Time) *publicWafFixedWindowBucket {
+	b := buckets[key]
+	if b == nil {
+		b = &publicWafFixedWindowBucket{}
+		buckets[key] = b
+	}
+	b.lastSeenAt = now
+	return b
 }
 
 func maxDuration(a time.Duration, b time.Duration) time.Duration {

@@ -22,8 +22,8 @@ docker compose restart p2pstream
 ```
 :::
 
-1. Open the management URL in a browser.
-2. On **Setup Admin**, enter a username with 3 to 64 lowercase letters, numbers, underscores, or hyphens, and a password with at least 12 characters.
+1. If your deployment provides `MANAGEMENT_SETUP_TOKEN`, use that token. Otherwise, from the Compose directory on the server, read the current setup token with `docker compose exec p2pstream cat /data/setup-token`. For a binary installation, read `setup-token` in `CONFIG_DIR`. A restart replaces a generated token. A direct, loopback-only installation without a configured management proxy or public URL can omit it.
+2. Open the management URL and paste the token into **Setup Admin**. Enter a username with 3 to 64 lowercase letters, numbers, underscores, or hyphens, and a password with at least 12 characters and at most 72 UTF-8 bytes.
 3. Select **Create administrator** to create the account and sign in.
 4. Open **Overview**, then use **Proxy -> Listeners** to configure public endpoints and **Proxy -> Sites** to manage hostnames, listener assignments, routes, and route targets. New Sites stay as drafts until you publish them.
 
@@ -32,9 +32,9 @@ docker compose restart p2pstream
 | Area | Behavior |
 | --- | --- |
 | Usernames | Normalized to lowercase and limited to lowercase letters, numbers, underscores, and hyphens. |
-| Passwords | Minimum length is 12 characters. |
+| Passwords | Use at least 12 characters and at most 72 UTF-8 bytes. |
 | Sessions | Stored in SQLite and expire after 7 days. |
-| Cookie security | Session cookie is HTTP-only, SameSite Lax, and Secure when management TLS is enabled, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`. |
+| Cookie security | Session cookie is HTTP-only, SameSite Lax, and Secure when management TLS is enabled, the public URL uses HTTPS, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`. |
 
 ## Verification
 
@@ -79,7 +79,7 @@ Binary/systemd recovery:
 CONFIG_DIR=/var/lib/p2pstream p2pstream users reset-password admin
 ```
 
-The reset command updates the user password and revokes active sessions for that user.
+The reset command revokes the user’s sessions and **all management API tokens on this instance**. Issue new tokens for remote environments and integrations after recovery.
 
 ## Next Steps
 

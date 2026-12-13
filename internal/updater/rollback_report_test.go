@@ -60,7 +60,7 @@ func TestWorkerReportsRollbackReceiptResultsAndResumesPolling(t *testing.T) {
 	if err := worker.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(f.paths.rollbackResultPath()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := worker.pendingResult(f.paths.rollbackResultPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("acknowledged rollback result was retained: %v", err)
 	}
 	if len(api.reportCounters) != 2 || api.reportCounters[1] <= api.reportCounters[0] ||

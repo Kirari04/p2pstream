@@ -196,9 +196,9 @@ func TestPublicWafGeoComposesAfterOrdinaryMatchAndBeforeAutomaticActivation(t *t
 	}
 	app.PublicWAF.mu.Lock()
 	runtime := app.PublicWAF.rules[rule.ID]
-	hits := append([]time.Time(nil), runtime.requestHits...)
+	hits := runtime.requestCount
 	app.PublicWAF.mu.Unlock()
-	if len(hits) != 0 {
+	if hits != 0 {
 		t.Fatalf("non-targeted geo request incremented automatic activation hits: %v", hits)
 	}
 }

@@ -41,7 +41,7 @@ type Config struct {
 	ManagementBindAddress             string `env:"MANAGEMENT_BIND_ADDRESS" envDefault:"0.0.0.0"`
 	ConfigDir                         string `env:"CONFIG_DIR" envDefault:"p2pstream-data"`
 	DatabaseURL                       string `env:"DATABASE_URL"`
-	Env                               string `env:"ENV" envDefault:"development"` // development or production
+	Env                               string `env:"ENV" envDefault:"production"` // development or production
 	ManagementUIDisabled              bool   `env:"MANAGEMENT_UI_DISABLED" envDefault:"false"`
 	ManagementUIDevProxy              string `env:"MANAGEMENT_UI_DEV_PROXY"`
 	ManagementUIDistDir               string `env:"MANAGEMENT_UI_DIST_DIR" envDefault:"web/management/dist"`
@@ -52,6 +52,7 @@ type Config struct {
 	ManagementTLSMode                 string `env:"MANAGEMENT_TLS_MODE" envDefault:"auto"`
 	ManagementAllowInsecureHTTP       bool   `env:"MANAGEMENT_ALLOW_INSECURE_HTTP" envDefault:"false"`
 	ManagementPublicURL               string `env:"MANAGEMENT_PUBLIC_URL"`
+	ManagementSetupToken              string `env:"MANAGEMENT_SETUP_TOKEN"`
 	ManagementTrustedProxyCIDRs       string `env:"MANAGEMENT_TRUSTED_PROXY_CIDRS"`
 	ManagementClientIPHeader          string `env:"MANAGEMENT_CLIENT_IP_HEADER" envDefault:"X-Forwarded-For"`
 	ManagementClientIPMode            string `env:"MANAGEMENT_CLIENT_IP_MODE" envDefault:"trusted_chain"`
@@ -129,6 +130,12 @@ func loadConfig(guard func(*Config) error) (*Config, error) {
 	}
 	if err := validateManagementTLSConfig(cfg); err != nil {
 		return nil, err
+	}
+
+	// An operator who explicitly enabled plain HTTP without setting ENV
+	// previously got non-Secure cookies. Preserve that intentional opt-in.
+	if _, explicit := os.LookupEnv("ENV"); !explicit && cfg.ManagementTLSMode == "off" && cfg.ManagementAllowInsecureHTTP && !strings.HasPrefix(strings.ToLower(cfg.ManagementPublicURL), "https://") {
+		cfg.Env = "development"
 	}
 
 	if strings.TrimSpace(cfg.ConfigDir) == "" {
@@ -289,6 +296,10 @@ func validateManagementTLSConfig(cfg *Config) error {
 	cfg.BootstrapAgentID = strings.TrimSpace(cfg.BootstrapAgentID)
 	cfg.BootstrapAgentName = strings.TrimSpace(cfg.BootstrapAgentName)
 	cfg.BootstrapAgentToken = strings.TrimSpace(cfg.BootstrapAgentToken)
+	cfg.ManagementSetupToken = strings.TrimSpace(cfg.ManagementSetupToken)
+	if err := validateConfiguredSecret("MANAGEMENT_SETUP_TOKEN", cfg.ManagementSetupToken); err != nil {
+		return err
+	}
 	if err := validateConfiguredSecret("BOOTSTRAP_AGENT_TOKEN", cfg.BootstrapAgentToken); err != nil {
 		return err
 	}
@@ -460,19 +471,26 @@ func (c *Config) WritePublicTLSCertificateFiles(listenerID, mappingID int64, cer
 	if err := os.Chmod(dir, 0700); err != nil {
 		return "", "", fmt.Errorf("failed to set permissions on TLS certificate directory %q: %w", dir, err)
 	}
-	if err := os.WriteFile(certPath, certPEM, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to write TLS certificate %q: %w", certPath, err)
+	if err := writePrivateFile(certPath, certPEM); err != nil {
+		return "", "", err
 	}
-	if err := os.Chmod(certPath, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to set permissions on TLS certificate %q: %w", certPath, err)
-	}
-	if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to write TLS private key %q: %w", keyPath, err)
-	}
-	if err := os.Chmod(keyPath, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to set permissions on TLS private key %q: %w", keyPath, err)
+	if err := writePrivateFile(keyPath, keyPEM); err != nil {
+		return "", "", err
 	}
 	return certPath, keyPath, nil
+}
+
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".cert-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func defaultDatabaseURL(dbPath string) string {

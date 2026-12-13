@@ -103,7 +103,7 @@ export function normalizeReleaseVersion(value: string | undefined): string {
 }
 
 export function isValidScriptRef(value: string | undefined): boolean {
-  const ref = singleLine(value ?? "").trim();
+  const ref = (value ?? "").trim();
   return SCRIPT_REF_PATTERN.test(ref) || isValidReleaseVersion(ref);
 }
 
@@ -113,7 +113,7 @@ export function scriptRefForVersion(version: string | undefined): string {
 }
 
 export function normalizeScriptRef(value: string | undefined, version: string | undefined): string {
-  const scriptRef = singleLine(value ?? "").trim() || scriptRefForVersion(version);
+  const scriptRef = (value ?? "").trim() || scriptRefForVersion(version);
   if (!isValidScriptRef(scriptRef)) {
     throw new Error("Installer script ref must be main, an exact SemVer tag, or a commit SHA.");
   }
@@ -134,8 +134,8 @@ export function linuxInstallSnippet(input: AgentSetupSnippetInput): string {
   const parts = [
     `MANAGEMENT_URL=${shellQuote(normalizeManagementUrl(input.managementUrl))}`,
     ...installTLSParts(input.tls),
-    `AGENT_ID=${shellQuote(input.agentId)}`,
-    ...(input.reuseExistingToken ? [] : [`AGENT_TOKEN=${shellQuote(input.agentToken)}`]),
+    `AGENT_ID=${shellQuote(credential(input.agentId))}`,
+    ...(input.reuseExistingToken ? [] : [`AGENT_TOKEN=${shellQuote(credential(input.agentToken))}`]),
     ...managedUpdateInstallParts(input),
     ...shellAgentDestinationPolicyParts(input),
     `P2PSTREAM_REPOSITORY=${shellQuote(repository)}`,
@@ -146,7 +146,7 @@ export function linuxInstallSnippet(input: AgentSetupSnippetInput): string {
 
 export function linuxRotateAgentTokenSnippet(input: Pick<AgentSetupSnippetInput, "agentId" | "agentToken" | "agentEnvironmentPath">): string {
   const environmentPath = normalizeLocalPath(input.agentEnvironmentPath, "/etc/p2pstream/agent.env", "Agent environment");
-  const parts = [`AGENT_ID=${shellQuote(input.agentId)}`, `AGENT_TOKEN=${shellQuote(input.agentToken)}`];
+  const parts = [`AGENT_ID=${shellQuote(credential(input.agentId))}`, `AGENT_TOKEN=${shellQuote(credential(input.agentToken))}`];
   // systemd parses its own EnvironmentFile format. No shell sourcing/eval and no
   // retrieval of the current tunnel secret by the management server or browser.
   const script = [
@@ -192,7 +192,7 @@ function managedUpdateInstallParts(input: AgentSetupSnippetInput): string[] {
   }
   return [
     "P2PSTREAM_ENABLE_MANAGED_UPDATES=true",
-    `P2PSTREAM_UPDATER_ENROLLMENT_TOKEN=${shellQuote(enrollmentToken)}`,
+    `P2PSTREAM_UPDATER_ENROLLMENT_TOKEN=${shellQuote(credential(enrollmentToken))}`,
     `P2PSTREAM_AGENT_UPDATE_CHANNEL=${shellQuote(releaseChannelForVersion(normalizeReleaseVersion(input.version)))}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_PUBLIC_KEY_BASE64=${shellQuote(authorityPublicKey)}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_KEY_ID=${shellQuote(authorityKeyId)}`,
@@ -224,9 +224,9 @@ export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstr
   }
   const parts = [
     `MANAGEMENT_URL=${shellQuote(normalizeManagementUrl(input.managementUrl))}`,
-    `AGENT_ID=${shellQuote(input.agentId)}`,
+    `AGENT_ID=${shellQuote(credential(input.agentId))}`,
     "P2PSTREAM_ENABLE_MANAGED_UPDATES=true",
-    `P2PSTREAM_UPDATER_ENROLLMENT_TOKEN=${shellQuote(enrollmentToken)}`,
+    `P2PSTREAM_UPDATER_ENROLLMENT_TOKEN=${shellQuote(credential(enrollmentToken))}`,
     `P2PSTREAM_AGENT_UPDATE_CHANNEL=${shellQuote(releaseChannelForVersion(version))}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_PUBLIC_KEY_BASE64=${shellQuote(authorityPublicKey)}`,
     `P2PSTREAM_AGENT_UPDATE_AUTHORITY_KEY_ID=${shellQuote(authorityKeyId)}`,
@@ -241,8 +241,15 @@ export function linuxManagedUpdaterBootstrapSnippet(input: ManagedUpdaterBootstr
   return releaseInstallerCommand(parts, repository, version, "install-agent.sh", installerPath, agentBinaryPath);
 }
 
-function releaseInstallerCommand(parts: string[], repository: string, version: string, scriptName: "install-agent.sh" | "uninstall-agent.sh", installerPath: string, agentBinaryPath = "", existingEnvironmentPath = ""): string {
-  const needsBinary = scriptName === "install-agent.sh";
+export function linuxRepairTrustSnippet(encodedBundle: string): string {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedBundle)) throw new Error("Invalid management CA bundle.");
+  return releaseInstallerCommand(
+    ["P2PSTREAM_REPAIR_TRUST=true", "MANAGEMENT_CA_PEM_BASE64=" + shellQuote(encodedBundle)],
+    FALLBACK_RELEASE_REPOSITORY, "latest", "install-agent.sh", "", "", "", false,
+  );
+}
+
+function releaseInstallerCommand(parts: string[], repository: string, version: string, scriptName: "install-agent.sh" | "uninstall-agent.sh", installerPath: string, agentBinaryPath = "", existingEnvironmentPath = "", needsBinary = scriptName === "install-agent.sh"): string {
   if (!existingEnvironmentPath && installerPath && (!needsBinary || (agentBinaryPath && version !== "latest"))) {
     const binary = needsBinary ? ` P2PSTREAM_AGENT_BINARY_FILE=${shellQuote(agentBinaryPath)}` : "";
     return `sudo env ${parts.join(" ")}${binary} bash ${shellQuote(installerPath)}`;
@@ -312,9 +319,10 @@ export function dockerComposeSnippet(input: AgentSetupSnippetInput): string {
     environment:
       MANAGEMENT_URL: ${yamlQuote(normalizeManagementUrl(input.managementUrl))}
 ${dockerTLSLines(input.tls)}
+      AGENT_PIN_MANAGEMENT_CA: "true"
       MANAGEMENT_TRUST_FILE: "/data/management-ca.pem"
-      AGENT_ID: ${yamlQuote(input.agentId)}
-      AGENT_TOKEN: ${yamlQuote(input.agentToken)}
+      AGENT_ID: ${yamlQuote(credential(input.agentId))}
+      AGENT_TOKEN: ${yamlQuote(credential(input.agentToken))}
 ${dockerAgentDestinationPolicyLine(input)}
 ${dockerTLSVolumes(input.tls)}
     restart: unless-stopped
@@ -325,9 +333,10 @@ volumes:
 export function cliSnippet(input: AgentSetupSnippetInput): string {
   const parts = [
     `MANAGEMENT_URL=${shellQuote(normalizeManagementUrl(input.managementUrl))}`,
+    "AGENT_PIN_MANAGEMENT_CA=true",
     ...cliTLSParts(input.tls),
-    `AGENT_ID=${shellQuote(input.agentId)}`,
-    `AGENT_TOKEN=${shellQuote(input.agentToken)}`,
+    `AGENT_ID=${shellQuote(credential(input.agentId))}`,
+    `AGENT_TOKEN=${shellQuote(credential(input.agentToken))}`,
     ...shellAgentDestinationPolicyParts(input),
   ];
   return `${parts.join(" ")} p2pstream agent`;
@@ -363,6 +372,11 @@ function dockerAgentDestinationPolicyLine(input: AgentSetupSnippetInput): string
   return "";
 }
 
+function credential(value: string): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(value)) throw new Error("Invalid agent ID or token.");
+  return value;
+}
+
 export function shellQuote(value: string): string {
   const clean = singleLine(value);
   if (clean === "") return "''";
@@ -378,7 +392,8 @@ export function yamlQuote(value: string): string {
 }
 
 function singleLine(value: string): string {
-  return value.replace(/\r?\n/g, "");
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)) throw new Error("Command values must not contain control or formatting characters.");
+  return value;
 }
 
 function hasTLS(tls: AgentSetupTLSConfig | undefined): boolean {

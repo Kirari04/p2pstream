@@ -121,7 +121,7 @@ func publicAgentTokenRotation(t *testing.T, transport, mode string, rotate publi
 	closeErr := response.Body.Close()
 	cancelBootstrap()
 	client.CloseIdleConnections()
-	if readErr != nil || closeErr != nil || response.StatusCode != http.StatusUnauthorized || string(body) != "invalid agent token\n" {
+	if readErr != nil || closeErr != nil || response.StatusCode != http.StatusUnauthorized || string(body) != "invalid agent credentials\n" {
 		t.Fatalf("stale bootstrap status=%d body=%q read=%v close=%v", response.StatusCode, body, readErr, closeErr)
 	}
 	if f.app.AgentHub.connectedByID(f.row.ID) != nil {

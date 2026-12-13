@@ -293,7 +293,12 @@ func (l *publicRateLimiter) pruneLocked(now time.Time) {
 func evictOldestRateLimitKey(keys map[string]*publicRateLimitKeyRuntime) {
 	var oldestKey string
 	var oldestTime time.Time
+	sample := 0
 	for key, keyState := range keys {
+		if sample >= 16 {
+			break
+		}
+		sample++
 		if keyState == nil {
 			delete(keys, key)
 			return

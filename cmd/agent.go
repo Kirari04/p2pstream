@@ -62,6 +62,10 @@ var agentCmd = &cobra.Command{
 		if managementTrustFile == "" {
 			managementTrustFile = os.Getenv("MANAGEMENT_TRUST_FILE")
 		}
+		pinManagementCA, _ := cmd.Flags().GetBool("pin-management-ca")
+		if !cmd.Flags().Changed("pin-management-ca") {
+			pinManagementCA = envBool("AGENT_PIN_MANAGEMENT_CA")
+		}
 		tlsCertFile, _ := cmd.Flags().GetString("tls-cert-file")
 		if tlsCertFile == "" {
 			tlsCertFile = os.Getenv("AGENT_TLS_CERT_FILE")
@@ -113,6 +117,7 @@ var agentCmd = &cobra.Command{
 			Name:                            agentName,
 			Token:                           agentToken,
 			ManagementCAFile:                managementCAFile,
+			PinManagementCA:                 pinManagementCA,
 			ManagementCAPEMBase64:           managementCAPEMBase64,
 			ManagementTrustFile:             managementTrustFile,
 			TLSCertFile:                     tlsCertFile,
@@ -151,6 +156,7 @@ func init() {
 	agentCmd.Flags().String("agent-token", "", "Bearer token from the management UI setup instructions")
 	agentCmd.Flags().String("agent-id", "", "Generated registered agent id from the management UI setup instructions")
 	agentCmd.Flags().String("agent-name", "", "Optional agent display name")
+	agentCmd.Flags().Bool("pin-management-ca", false, "Trust only the supplied management CA bundle when present")
 	agentCmd.Flags().String("management-ca-file", "", "PEM CA bundle used to verify the HTTPS management server")
 	agentCmd.Flags().String("management-ca-pem-base64", "", "Base64 PEM CA bundle used to verify the HTTPS management server")
 	agentCmd.Flags().String("management-trust-file", "", "Writable durable CA bundle used for management trust rotation")
