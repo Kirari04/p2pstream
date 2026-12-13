@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -361,7 +362,7 @@ func (s cloudflareDNSSolver) deleteRecord(ctx context.Context, recordID string) 
 }
 
 func (s cloudflareDNSSolver) zoneURL() string {
-	return s.baseURL() + "/zones/" + s.credential.CloudflareZoneID
+	return s.baseURL() + "/zones/" + url.PathEscape(s.credential.CloudflareZoneID)
 }
 
 func (s cloudflareDNSSolver) recordsURL() string {
@@ -387,7 +388,9 @@ func (s cloudflareDNSSolver) doJSON(req *http.Request, target any) error {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	resp, err := client.Do(req)
+	safeClient := *client
+	safeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := safeClient.Do(req)
 	if err != nil {
 		return err
 	}

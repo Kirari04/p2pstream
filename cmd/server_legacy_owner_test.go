@@ -109,7 +109,7 @@ func TestStandaloneServerStartsWithAbandonedLegacyOwnerAndSchema20(t *testing.T)
 					t.Error(err)
 				}
 			}()
-			assertLegacyOwnerSchemaVersion(t, database.DB, 21)
+			assertLegacyOwnerSchemaVersion(t, database.DB, 22)
 			assertLegacyOwnerEventIndexes(t, database.DB, true)
 			if rows := legacyOwnerQueryRows(t, database.DB, "PRAGMA foreign_key_check"); len(rows) != 0 {
 				t.Fatalf("foreign key violations after startup: %v", rows)
@@ -160,20 +160,18 @@ func legacyOwnerSchema20Fixture(t *testing.T, data string) map[string][][]any {
 			t.Error(err)
 		}
 	}()
-	assertLegacyOwnerSchemaVersion(t, database.DB, 21)
-	// Use the real reversible migration, including Goose bookkeeping, to build
-	// schema 20. This restores the full indexes, rather than falsely stamping a
-	// schema-21 database as 20. Only migration 21 is exposed to this provider;
-	// cmd tests do not export or replace the private Go migrations 17/18/20.
-	// This synthetic fixture is not a restored historical production database.
-	const migration = "00021_proxy_request_event_nullable_indexes.sql"
-	contents, err := migrations.FS.ReadFile(migration)
-	if err != nil {
-		t.Fatal(err)
+	assertLegacyOwnerSchemaVersion(t, database.DB, 22)
+	// Expose the reversible SQL migrations after schema 20, without
+	// exporting or replacing the private Go migrations 17/18/20.
+	reversible := fstest.MapFS{}
+	for _, name := range []string{"00021_proxy_request_event_nullable_indexes.sql", "00022_direct_destination_policy.sql"} {
+		contents, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reversible[name] = &fstest.MapFile{Data: contents}
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, database.DB, fstest.MapFS{
-		migration: &fstest.MapFile{Data: contents},
-	})
+	provider, err := goose.NewProvider(goose.DialectSQLite3, database.DB, reversible)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +190,8 @@ func legacyOwnerSchema20Fixture(t *testing.T, data string) map[string][][]any {
 		`INSERT INTO public_site_hosts (id, site_id, hostname_pattern, role, behavior) VALUES (101, 101, 'preserved.example', 'primary', 'serve')`,
 		`INSERT INTO public_routes (id, site_id, priority, path_prefix) VALUES (101, 101, 10, '/preserved')`,
 		`INSERT INTO public_route_targets (id, route_id, position, name, url, transport, agent_selector_json) VALUES (101, 101, 0, 'preserved target', 'http://upstream.invalid:9000', 'agent', '{"match_labels":{"fleet":"preserved"}}')`,
+		`INSERT INTO public_route_targets (id, route_id, position, name, url) VALUES (102, 101, 1, 'direct', 'http://10.0.0.1:9000')`,
+		`INSERT INTO public_access_providers (id, name, forward_auth_url) VALUES (101, 'auth', 'http://127.0.0.1/auth')`,
 		`INSERT INTO proxy_request_events (id, occurred_at, status_code, duration_ms, listener_id, route_id, route_target_id, agent_id, method, host, path_prefix) VALUES (101, '2026-10-18 12:00:00+00:00', 200, 5, 101, 101, 101, 101, 'GET', 'preserved.example', '/preserved')`,
 	} {
 		if _, err := database.ExecContext(t.Context(), statement); err != nil {
@@ -201,7 +201,14 @@ func legacyOwnerSchema20Fixture(t *testing.T, data string) map[string][][]any {
 	if _, err := database.ExecContext(t.Context(), `INSERT INTO public_tls_certificates (id, listener_id, hostname_pattern, cert_path, key_path) VALUES (101, 101, 'preserved.example', ?, ?)`, filepath.Join(data, "certs/preserved.crt"), filepath.Join(data, "certs/preserved.key")); err != nil {
 		t.Fatal(err)
 	}
-	return legacyOwnerPersistentRows(t, database.DB)
+	want := legacyOwnerPersistentRows(t, database.DB)
+	// Migration 22 appends an empty (unrestricted) policy to every existing destination.
+	for _, table := range []string{"public_route_targets", "public_access_providers"} {
+		for i, row := range want[table] {
+			want[table][i] = append(row, "")
+		}
+	}
+	return want
 }
 
 func assertLegacyOwnerSchemaVersion(t *testing.T, database *sql.DB, want int) {
@@ -233,7 +240,7 @@ func assertLegacyOwnerEventIndexes(t *testing.T, database *sql.DB, partial bool)
 func legacyOwnerPersistentRows(t *testing.T, database *sql.DB) map[string][][]any {
 	t.Helper()
 	result := make(map[string][][]any)
-	for _, table := range []string{"agents", "public_agent_labels", "users", "public_listeners", "public_sites", "public_site_listener_bindings", "public_site_hosts", "public_routes", "public_route_targets", "public_tls_certificates", "proxy_request_events"} {
+	for _, table := range []string{"agents", "public_agent_labels", "users", "public_listeners", "public_sites", "public_site_listener_bindings", "public_site_hosts", "public_routes", "public_route_targets", "public_access_providers", "public_tls_certificates", "proxy_request_events"} {
 		result[table] = legacyOwnerQueryRows(t, database, "SELECT * FROM "+table+" ORDER BY 1")
 	}
 	return result

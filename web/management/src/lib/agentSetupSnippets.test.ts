@@ -8,6 +8,8 @@ import {
   isValidScriptRef,
   isValidRepository,
   linuxInstallSnippet,
+  linuxRepairTrustSnippet,
+  envQuote,
   linuxManagedUpdaterBootstrapSnippet,
   linuxUninstallSnippet,
   normalizeReleaseVersion,
@@ -21,7 +23,7 @@ import {
 const baseInput = {
   managementUrl: "https://mgmt.example.test/",
   agentId: "agent-mfrggzdfmztwq2lkmmxgg33nna",
-  agentToken: "token'value",
+  agentToken: "token_value",
   repository: "ExampleUser/p2pstream",
   version: "v1.2.3",
 };
@@ -57,13 +59,26 @@ describe("agentSetupSnippets", () => {
   test("quotes shell values safely", () => {
     expect(shellQuote("plain")).toBe("'plain'");
     expect(shellQuote("token'value")).toBe("'token'\\''value'");
-    expect(shellQuote("line\nbreak")).toBe("'linebreak'");
+    for (const quote of [shellQuote, yamlQuote, envQuote]) {
+      for (const control of ["\n", "\r", "\x03", "\x1b", "\x7f", "\u202e", "\u2067", "\u2028"]) {
+        expect(() => quote("a" + control + "b")).toThrow();
+      }
+    }
     expect(shellQuote("")).toBe("''");
   });
 
   test("quotes YAML values safely", () => {
     expect(yamlQuote("token:value")).toBe("\"token:value\"");
-    expect(yamlQuote("line\nbreak")).toBe("\"linebreak\"");
+    expect(() => cliSnippet({ ...baseInput, agentId: "invalid id" })).toThrow();
+    expect(() => linuxInstallSnippet({ ...baseInput, agentToken: "bad;token" })).toThrow();
+  });
+
+  test("repairs trust with a verified release installer", () => {
+    const command = linuxRepairTrustSnippet("Y2VydA==");
+    expect(command).toContain("P2PSTREAM_REPAIR_TRUST=true");
+    expect(command).toContain("fetch_verified");
+    expect(command).not.toContain("bash ''");
+    expect(command).not.toContain("P2PSTREAM_AGENT_BINARY_FILE");
   });
 
   test("normalizes repository values", () => {
@@ -179,6 +194,25 @@ describe("agentSetupSnippets", () => {
       repository: "ExampleUser/p2pstream",
       version: "v1.2.3-staging.17",
     })).toThrow("exact live tunnel version and commit");
+  });
+
+  test("repairs an enrolled updater without a live build report or tunnel token", () => {
+    const snippet = linuxManagedUpdaterBootstrapSnippet({
+      managementUrl: "https://mgmt.example.test:8081/",
+      agentId: "agent-existing",
+      updaterEnrollmentToken: "p2puet_one-time",
+      agentUpdateAuthorityPublicKeyBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      agentUpdateAuthorityKeyId: "a".repeat(64),
+      agentUpdateAuthorityEpoch: 9n,
+      currentTunnelVersion: "",
+      currentTunnelCommit: "",
+      repository: "ExampleUser/p2pstream",
+      version: "v1.2.3",
+    }, true);
+    expect(snippet).toContain("P2PSTREAM_UPDATER_ENROLLMENT_TOKEN='p2puet_one-time'");
+    expect(snippet).not.toContain("P2PSTREAM_EXISTING_TUNNEL_");
+    expect(snippet).not.toContain("AGENT_TOKEN=");
+    expect(snippet).not.toContain("EnvironmentFile=");
   });
 
   test("uses immutable staging prereleases in Linux installer snippets", () => {
@@ -309,7 +343,7 @@ describe("agentSetupSnippets", () => {
     expect(snippet).toContain("image: \"ghcr.io/exampleuser/p2pstream:v1.2.3\"");
     expect(snippet).toContain("command: [\"/app/p2pstream\", \"agent\"]");
     expect(snippet).toContain("MANAGEMENT_URL: \"https://mgmt.example.test\"");
-    expect(snippet).toContain("AGENT_TOKEN: \"token'value\"");
+    expect(snippet).toContain("AGENT_TOKEN: \"token_value\"");
     expect(snippet).toContain("p2pstream-agent-state:");
     expect(snippet).not.toContain("AGENT_ALLOW_TARGETS");
   });
@@ -317,7 +351,7 @@ describe("agentSetupSnippets", () => {
   test("builds CLI snippet without repository fields", () => {
     const snippet = cliSnippet(baseInput);
 
-    expect(snippet).toBe("MANAGEMENT_URL='https://mgmt.example.test' MANAGEMENT_TRUST_FILE='./p2pstream-agent-state/management-ca.pem' AGENT_ID='agent-mfrggzdfmztwq2lkmmxgg33nna' AGENT_TOKEN='token'\\''value' p2pstream agent");
+    expect(snippet).toBe("MANAGEMENT_URL='https://mgmt.example.test' AGENT_PIN_MANAGEMENT_CA=true MANAGEMENT_TRUST_FILE='./p2pstream-agent-state/management-ca.pem' AGENT_ID='agent-mfrggzdfmztwq2lkmmxgg33nna' AGENT_TOKEN='token_value' p2pstream agent");
   });
 
   test("uses an explicit custom agent destination allowlist", () => {

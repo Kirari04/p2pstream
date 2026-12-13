@@ -97,6 +97,7 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.version="${VERSION}"
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /out/p2pstream /app/p2pstream
@@ -106,7 +107,7 @@ COPY --from=legal /src/dist/legal /app/legal
 RUN groupadd --system p2pstream \
     && useradd --system --gid p2pstream --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin p2pstream \
     && mkdir -p /data \
-    && chown -R p2pstream:p2pstream /app /data \
+    && chown -R p2pstream:p2pstream /data \
     && setcap 'cap_net_bind_service=+ep' /app/p2pstream
 
 USER p2pstream:p2pstream

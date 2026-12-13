@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -237,7 +238,15 @@ func compilePublicPolicyMatch(match *publicPolicyMatchConfig) error {
 	if err != nil {
 		return fmt.Errorf("policy match expression program is invalid: %w", err)
 	}
-	match.program = program
+	// A browser may legitimately send same-name cookies with different
+	// Path attributes. Only cookie-aware expressions need a unique map.
+	usesCookies := false
+	celast.PreOrderVisit(ast.NativeRep().Expr(), celast.NewExprVisitor(func(e celast.Expr) {
+		if e.Kind() == celast.IdentKind && e.AsIdent() == "cookies" {
+			usesCookies = true
+		}
+	}))
+	match.program = &publicPolicyProgram{Program: program, usesCookies: usesCookies}
 	return nil
 }
 
@@ -315,13 +324,18 @@ func publicPolicyMatchStringLiteral(expr celast.Expr) (string, bool) {
 	return value, ok
 }
 
+type publicPolicyProgram struct {
+	cel.Program
+	usesCookies bool
+}
+
 func (match publicPolicyMatchConfig) matches(listener publicListenerConfig, r *http.Request) bool {
 	matches, _ := match.evaluate(listener, r)
 	return matches
 }
 
 func (match publicPolicyMatchConfig) evaluate(listener publicListenerConfig, r *http.Request) (bool, error) {
-	if program, ok := match.program.(cel.Program); ok && program != nil {
+	if program, ok := match.program.(*publicPolicyProgram); ok && program != nil {
 		return publicPolicyMatchProgramMatches(program, listener, r)
 	}
 	if strings.TrimSpace(match.CELExpression) != "" {
@@ -329,7 +343,7 @@ func (match publicPolicyMatchConfig) evaluate(listener publicListenerConfig, r *
 		if err := compilePublicPolicyMatch(&compiled); err != nil {
 			return false, fmt.Errorf("compile public policy match: %w", err)
 		}
-		if program, ok := compiled.program.(cel.Program); ok && program != nil {
+		if program, ok := compiled.program.(*publicPolicyProgram); ok && program != nil {
 			return publicPolicyMatchProgramMatches(program, listener, r)
 		}
 		return true, nil
@@ -337,8 +351,12 @@ func (match publicPolicyMatchConfig) evaluate(listener publicListenerConfig, r *
 	return true, nil
 }
 
-func publicPolicyMatchProgramMatches(program cel.Program, listener publicListenerConfig, r *http.Request) (bool, error) {
-	out, _, err := program.Eval(publicPolicyMatchActivation(listener, r))
+func publicPolicyMatchProgramMatches(program *publicPolicyProgram, listener publicListenerConfig, r *http.Request) (bool, error) {
+	activation, err := publicPolicyMatchActivation(listener, r, program.usesCookies)
+	if err != nil {
+		return false, err
+	}
+	out, _, err := program.Eval(activation)
 	if err != nil {
 		return false, fmt.Errorf("evaluate public policy match: %w", err)
 	}
@@ -349,21 +367,24 @@ func publicPolicyMatchProgramMatches(program cel.Program, listener publicListene
 	return value, nil
 }
 
-func publicPolicyMatchActivation(listener publicListenerConfig, r *http.Request) map[string]any {
+func publicPolicyMatchActivation(listener publicListenerConfig, r *http.Request, usesCookies bool) (map[string]any, error) {
 	headers := make(map[string][]string, len(r.Header))
 	for name, values := range r.Header {
 		key := strings.ToLower(name)
 		headers[key] = append([]string(nil), values...)
 	}
 	cookies := make(map[string]string)
-	for _, cookie := range r.Cookies() {
-		if _, exists := cookies[cookie.Name]; !exists {
+	if usesCookies {
+		for _, cookie := range r.Cookies() {
+			if _, exists := cookies[cookie.Name]; exists {
+				return nil, errors.New("ambiguous request cookies")
+			}
 			cookies[cookie.Name] = cookie.Value
 		}
 	}
-	query := make(map[string][]string, len(r.URL.Query()))
-	for name, values := range r.URL.Query() {
-		query[name] = append([]string(nil), values...)
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, errors.New("invalid request query")
 	}
 	return map[string]any{
 		"method":    strings.ToUpper(r.Method),
@@ -373,8 +394,8 @@ func publicPolicyMatchActivation(listener publicListenerConfig, r *http.Request)
 		"remote_ip": publicPolicyMatchRequestRemoteIP(r),
 		"headers":   headers,
 		"cookies":   cookies,
-		"query":     query,
-	}
+		"query":     map[string][]string(query),
+	}, nil
 }
 
 func publicPolicyMatchRequestRemoteIP(r *http.Request) string {

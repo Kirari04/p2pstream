@@ -42,6 +42,8 @@ Targets in a higher priority group are failover targets. They are only considere
 
 Agent targets use label selectors. A selector matches enabled agents whose labels contain every requested key/value, and all selector labels must match the same agent. User labels are configured in the Agent editor. Labels under `p2pstream.io/` are system-owned and read-only. The system label `p2pstream.io/agent-id=<agent public_id>` provides exact-agent targeting. Empty label values are valid, but should be used intentionally because they only match labels with an empty value.
 
+Each direct target has an optional [destination policy](../operations/security-hardening.md#destination-and-hostname-trust). It limits new connections, including health checks, to public addresses or an explicit list of IPs and networks. The default allows any address.
+
 Proxy targets have an upstream response-header timeout. The default is `60000` milliseconds. It controls how long p2pstream waits for upstream response headers; it does not limit response streaming after headers arrive.
 
 Direct and agent targets enforce HTTP timeout and origin TLS policy from the server transport. For agent targets, the selected agent carries a raw TCP stream over Yamux, but the server still owns HTTP semantics and TLS verification. Keep `tls_skip_verify` off so the server verifies the origin's identity.

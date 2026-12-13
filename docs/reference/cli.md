@@ -36,6 +36,7 @@ p2pstream agent [flags]
 | `--agent-token` | `AGENT_TOKEN` | Bearer token from Agent Setup. |
 | `--agent-id` | `AGENT_ID` | Generated agent public ID. |
 | `--agent-name` | `AGENT_NAME` | Optional display name. |
+| `--pin-management-ca` | `AGENT_PIN_MANAGEMENT_CA` | Trust only the management CA bundle when one is present. Older configurations retain the system trust store by default. |
 | `--management-ca-file` | `MANAGEMENT_CA_FILE` | PEM CA bundle for management HTTPS. |
 | `--management-ca-pem-base64` | `MANAGEMENT_CA_PEM_BASE64` | Base64 PEM CA bundle for management HTTPS. |
 | `--management-trust-file` | `MANAGEMENT_TRUST_FILE` | Writable durable CA bundle used for acknowledged management certificate rotation. |
@@ -51,7 +52,7 @@ p2pstream agent [flags]
 
 ## Validation Rules
 
-- `users reset-password` requires a valid username and a password with at least 12 characters.
+- `users reset-password` requires a valid username and a password with at least 12 characters and at most 72 UTF-8 bytes.
 - Use only one password source: prompt, `--password-env`, or `--password-file`.
 - `agent` requires `AGENT_ID` and `AGENT_TOKEN`.
 - Agent HTTP management URLs are rejected unless `--allow-insecure-management` or `AGENT_ALLOW_INSECURE_MANAGEMENT` is set.
@@ -65,7 +66,7 @@ p2pstream agent [flags]
 
 `p2pstream server` reads `.env` and environment variables, starts management on `MANAGEMENT_PORT`, starts public listeners from SQLite configuration, and starts ACME scheduling when available.
 
-`users reset-password` updates the configured SQLite database directly and revokes active sessions for that user. Run it where the same `CONFIG_DIR` or `DATABASE_URL` is available.
+`users reset-password` updates the configured SQLite database directly and revokes that user’s sessions and all management API tokens on the instance. Replace the tokens used by remote environments and integrations after recovery. Run it where the same `CONFIG_DIR` or `DATABASE_URL` is available.
 
 If no management URL is provided to the agent, it guesses `https://<local-route-ip>:8081`; production agents should use the explicit URL from the **Agent Setup** modal opened from **Agents**.
 

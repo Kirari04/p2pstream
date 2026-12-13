@@ -849,7 +849,7 @@ func (rt *publicAgentAttemptRoundTripper) recordResponseBodyFailure(req *http.Re
 	if req != nil && shouldMarkAgentPassiveFailure(req.Context(), err) {
 		rt.app.markPublicRouteTargetAgentPassiveFailure(rt.resolution.Target.ID, agent.AgentID, err)
 	}
-	logger := log.Warn().Err(err).Str("req_id", rt.requestID).Int64("attempt", attempt).Str("error_kind", errorKind)
+	logger := log.Warn().Err(safeProxyError(err)).Str("req_id", rt.requestID).Int64("attempt", attempt).Str("error_kind", errorKind)
 	if agent != nil {
 		logger = logger.Str("agent", agent.PublicID)
 	}

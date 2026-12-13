@@ -5,7 +5,7 @@ import { dashboardKey, environmentsKey, selectedEnvironmentIdKey } from "@/compo
 import { useManagementClient } from "@/composables/useManagementClient";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { agentSetupManagementUrl, agentSetupReleaseVersion, cliSnippet, dockerComposeSnippet, dockerImageForRepository, FALLBACK_RELEASE_REPOSITORY, isLocalManagementUrl, linuxInstallSnippet, linuxManagedUpdaterBootstrapSnippet, linuxRotateAgentTokenSnippet, normalizeManagementUrl } from "@/lib/agentSetupSnippets";
-import { prepareExistingAgentSetup, type AgentSetupMode, type AgentSetupSubject, type ManagedAgentSetup } from "@/lib/agentSetupFlow";
+import { prepareExistingAgentSetup, type AgentSetupMode, type AgentSetupSubject, type ExistingAgentSetupMode, type ManagedAgentSetup } from "@/lib/agentSetupFlow";
 import { diagnosticExcerpt, diagnosticInspectionText } from "@/lib/diagnosticText";
 import { messageFromError } from "@/lib/errors";
 import { modalCardStyle, modalScrollableContentStyle } from "@/lib/naiveUi";
@@ -45,11 +45,12 @@ const advancedOpen = ref(false);
 let generation = 0;
 
 const mode = computed(() => session.value?.mode ?? "create");
-const titles: Record<AgentSetupMode, string> = { create: "Install agent", reinstall: "Reinstall / repair agent", "enable-updates": "Enable managed updates", rotate: "Apply rotated token" };
+const titles: Record<AgentSetupMode, string> = { create: "Install Agent", reinstall: "Reinstall / Repair Agent", "enable-updates": "Enable Managed Updates", "repair-updater": "Repair Managed Updater", rotate: "Apply Rotated Token" };
 const descriptions: Record<AgentSetupMode, string> = {
   create: "Install this agent with one command. Managed updates are included when available.",
   reinstall: "Reuse the token stored on this host, refresh its configuration, and restart the agent. Managed updates are included when available.",
   "enable-updates": "Enable future updates from this UI. This one-time setup keeps the current tunnel running and preserves its token.",
+  "repair-updater": "Restore the updater on its original enrolled host while keeping the current tunnel running.",
   rotate: "Apply the new token on the existing host and restart its connection. The installed software and other settings are preserved.",
 };
 const usesTLS = computed(() => normalizeManagementUrl(managementUrl.value).startsWith("https://"));
@@ -105,7 +106,7 @@ function openCreated(payload: CreatedAgentSetup) {
 
 function openRotated(agent: AgentSetupSubject, token: string) { begin(agent, "rotate", token); }
 
-async function openExisting(agent: AgentSetupSubject, nextMode: "reinstall" | "enable-updates") {
+async function openExisting(agent: AgentSetupSubject, nextMode: ExistingAgentSetupMode) {
   const request = begin(agent, nextMode);
   loading.value = true;
   try {
@@ -147,7 +148,11 @@ const commandResult = computed(() => {
       tls: { enabled: usesTLS.value, managementCAPEMBase64: usesTLS.value ? caBase64.value : "", managementCAFile: caFile.value, agentTLSCertFile: certRequired.value ? certFile.value : "", agentTLSKeyFile: certRequired.value ? keyFile.value : "", allowInsecureManagement: allowInsecure.value },
     };
     let command: string;
-    if (mode.value === "enable-updates") command = linuxManagedUpdaterBootstrapSnippet({ ...input, updaterEnrollmentToken: input.updaterEnrollmentToken ?? "", agentUpdateAuthorityPublicKeyBase64: input.agentUpdateAuthorityPublicKeyBase64 ?? "", agentUpdateAuthorityKeyId: input.agentUpdateAuthorityKeyId ?? "", agentUpdateAuthorityEpoch: input.agentUpdateAuthorityEpoch ?? 0n, currentTunnelVersion: agent.version ?? "", currentTunnelCommit: agent.commit ?? "" });
+    if (mode.value === "enable-updates" || mode.value === "repair-updater") command = linuxManagedUpdaterBootstrapSnippet({
+      ...input, updaterEnrollmentToken: input.updaterEnrollmentToken ?? "", agentUpdateAuthorityPublicKeyBase64: input.agentUpdateAuthorityPublicKeyBase64 ?? "",
+      agentUpdateAuthorityKeyId: input.agentUpdateAuthorityKeyId ?? "", agentUpdateAuthorityEpoch: input.agentUpdateAuthorityEpoch ?? 0n,
+      currentTunnelVersion: agent.version ?? "", currentTunnelCommit: agent.commit ?? "",
+    }, mode.value === "repair-updater");
     else if (tab.value === "docker") command = dockerComposeSnippet(input);
     else if (tab.value === "cli") command = cliSnippet(input);
     else command = linuxInstallSnippet(input);
@@ -219,7 +224,7 @@ defineExpose({ openCreated, openExisting, openRotated });
             <label class="agent-setup-field">Agent destination allowlist<NInput v-model:value="allowTargets" size="small" :disabled="allowAnyTarget" placeholder="app.internal:443, 10.0.5.0/24:8080" /><small>Blank keeps the existing host policy on reinstall and uses loopback-only defaults on a new host.</small></label>
             <NCheckbox v-model:checked="allowAnyTarget">Allow any destination reachable by this agent</NCheckbox>
           </div>
-          <p v-if="mode === 'enable-updates'" class="copy-xs muted-text">Uses the management CA already installed on this host.</p>
+          <p v-if="mode === 'enable-updates' || mode === 'repair-updater'" class="copy-xs muted-text">Uses the management CA already installed on this host.</p>
           <div v-else-if="usesTLS" class="layout-grid space-md mq-md-cols-two">
             <div v-if="caBase64" class="copy-xs muted-text">The management CA is included in this command.</div>
             <label v-else class="agent-setup-field">Management CA file<NInput v-model:value="caFile" size="small" placeholder="/etc/p2pstream/management-ca.pem" /></label>

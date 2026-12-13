@@ -442,3 +442,130 @@ func TestDeepReviewLateExecutionFailureCannotReplaceCommittedRootResult(t *testi
 		})
 	}
 }
+
+func TestDeepReviewCampaignTransitionsPreserveNewerRoutingFence(t *testing.T) {
+	for _, transition := range []string{"paused", "cancelled"} {
+		t.Run(transition, func(t *testing.T) {
+			ctx := context.Background()
+			database := newServerTestDB(t)
+			app := newAgentUpdateTestApp(t, database)
+			agent := createAgentUpdateTestAgent(t, database, "new-fence")
+			peer := createAgentUpdateTestAgent(t, database, "old-peer")
+			oldCampaign, _ := insertAgentUpdateTestCampaign(t, database, agent.ID, "succeeded", "none", false)
+			_, peerAssignment := insertAgentUpdateTestCampaign(t, database, peer.ID, "staged", "none", false)
+			if _, err := database.ExecContext(ctx, `UPDATE agent_update_assignments SET campaign_id=? WHERE id=?`, oldCampaign, peerAssignment); err != nil {
+				t.Fatal(err)
+			}
+			_, newAssignment := insertAgentUpdateTestCampaign(t, database, agent.ID, "cordoned", "activate", true)
+			app.setAgentUpdateCordon(agent.ID)
+
+			request := connect.NewRequest(&p2pstreamv1.ChangeAgentUpdateCampaignStateRequest{CampaignId: oldCampaign, ExpectedGeneration: 1})
+			request.Header().Set("Cookie", createTestAdminSession(t, app).Get("Cookie"))
+			if _, err := app.changeAgentUpdateCampaignState(ctx, request, transition); err != nil {
+				t.Fatal(err)
+			}
+			assertAgentUpdateAssignmentState(t, database, newAssignment, "cordoned")
+			if !app.isAgentUpdateCordoned(agent.ID) {
+				t.Fatal("older campaign removed the live routing fence of the newer campaign")
+			}
+		})
+	}
+}
+
+func TestDeepReviewAutomaticPauseUnwindsPeerDrainAndAcceptsLateProof(t *testing.T) {
+	ctx := context.Background()
+	f := newDeepRecoveryFixture(t)
+	peer := createAgentUpdateTestAgent(t, f.database, "reversible-peer")
+	_, peerAssignment := insertAgentUpdateTestCampaign(t, f.database, peer.ID, "cordoned", "none", true)
+	if _, err := f.database.ExecContext(ctx, `UPDATE agent_update_assignments SET campaign_id=? WHERE id=?`, f.campaignID, peerAssignment); err != nil {
+		t.Fatal(err)
+	}
+	f.app.setAgentUpdateCordon(peer.ID)
+	now := time.Now().UTC()
+	if _, err := f.database.ExecContext(ctx, `UPDATE agent_update_assignments SET updated_at=? WHERE id=?`, now.Add(-agentUpdatePostActionTimeout-time.Second), f.assignmentID); err != nil {
+		t.Fatal(err)
+	}
+	f.app.reconcileAgentUpdateMaintenance(ctx, now)
+	assertAgentUpdateAssignmentState(t, f.database, f.assignmentID, "blocked")
+	assertAgentUpdateAssignmentState(t, f.database, peerAssignment, "staged")
+	if f.app.isAgentUpdateCordoned(peer.ID) {
+		t.Fatal("automatic pause left a peer fenced after its reversible drain")
+	}
+	receipt := newAgentUpdateTestRootActionReceipt(t, f.app, f.agent.ID, f.activatorPrivate, agentupdateauth.AssignmentActionActivate, 1)
+	report := &p2pstreamv1.ReportAgentUpdateRequest{
+		AgentPublicId: f.agent.PublicID, AssignmentId: f.assignmentID, Generation: 1, Counter: 1,
+		State: p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_ACTIVATED, RootActionReceipt: receipt,
+		ManifestSha256: receipt.ResultManifestSha256, BinarySha256: receipt.ResultArtifactSha256,
+		RunningVersion: receipt.ResultVersion, RunningCommit: receipt.ResultCommit,
+	}
+	signAgentUpdateTestReport(report, f.updaterPrivate)
+	for range 2 {
+		if _, err := f.app.ReportAgentUpdate(ctx, connect.NewRequest(report)); err != nil {
+			t.Fatalf("acknowledge delayed proof or its exact retry: %v", err)
+		}
+	}
+	assignment, campaign, err := f.app.activeAgentUpdateAssignment(ctx, f.agent.ID)
+	if err != nil || campaign.State != "paused" || assignment.State != "blocked" ||
+		!assignment.RootActionCompletedAt.Valid || !f.app.isAgentUpdateCordoned(f.agent.ID) {
+		t.Fatalf("late activation should be acknowledged while keeping recovery fenced: state=%s campaign=%s proof=%t err=%v",
+			assignment.State, campaign.State, assignment.RootActionCompletedAt.Valid, err)
+	}
+}
+
+func TestDeepReviewStagedQuorumWaitIsVisibleAndAutomaticallyClears(t *testing.T) {
+	ctx := context.Background()
+	database := newServerTestDB(t)
+	app := newAgentUpdateTestApp(t, database)
+	agent := createAgentUpdateTestAgent(t, database, "staged-quorum")
+	_, assignmentID := insertAgentUpdateTestCampaign(t, database, agent.ID, "staged", "none", false)
+	app.agentUpdateDrainReady = func(int64) bool { return false }
+	app.agentUpdateRouteBlockersHook = func(int64, int64) []string { return []string{"route_target_7_requires_1_other_eligible_agents"} }
+	app.reconcileAgentUpdateMaintenance(ctx, time.Now().UTC())
+	x, _, err := app.activeAgentUpdateAssignment(ctx, agent.ID)
+	if err != nil || x.State != "staged" || x.FailureCode != "waiting_for_route_quorum" || x.FailureDetail == "" || app.isAgentUpdateCordoned(agent.ID) {
+		t.Fatalf("staging should preserve traffic and expose the route blocker: %+v, %v", x, err)
+	}
+	app.agentUpdateRouteBlockersHook = func(int64, int64) []string { return nil }
+	app.reconcileAgentUpdateMaintenance(ctx, time.Now().UTC())
+	assertAgentUpdateAssignmentState(t, database, assignmentID, "cordoned")
+	x, _, err = app.activeAgentUpdateAssignment(ctx, agent.ID)
+	if err != nil || x.FailureCode != "" || !app.isAgentUpdateCordoned(agent.ID) {
+		t.Fatalf("restored quorum should clear the blocker and allow drain: %+v, %v", x, err)
+	}
+}
+
+func TestDeepReviewCampaignListPagesSummariesAndLoadsOneDetail(t *testing.T) {
+	ctx := context.Background()
+	database := newServerTestDB(t)
+	app := newAgentUpdateTestApp(t, database)
+	agent := createAgentUpdateTestAgent(t, database, "campaign-list")
+	olderID, olderAssignment := insertAgentUpdateTestCampaign(t, database, agent.ID, "succeeded", "none", false)
+	newerID, _ := insertAgentUpdateTestCampaign(t, database, agent.ID, "blocked", "none", true)
+	admin := createTestAdminSession(t, app)
+	list := func(request *p2pstreamv1.ListAgentUpdateCampaignsRequest) *p2pstreamv1.ListAgentUpdateCampaignsResponse {
+		t.Helper()
+		req := connect.NewRequest(request)
+		req.Header().Set("Cookie", admin.Get("Cookie"))
+		resp, err := app.ListAgentUpdateCampaigns(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	page := list(&p2pstreamv1.ListAgentUpdateCampaignsRequest{Limit: 1, SummaryOnly: true})
+	if len(page.Campaigns) != 1 || page.TotalCount != 2 {
+		t.Fatalf("first page: %+v", page)
+	}
+	campaign := page.Campaigns[0]
+	if campaign.Id != newerID || campaign.Summary.GetTotal() != 1 || campaign.Summary.GetRecoverable() != 1 || len(campaign.Assignments) != 0 {
+		t.Fatalf("expected the current campaign summary without assignments: %+v", campaign)
+	}
+	page = list(&p2pstreamv1.ListAgentUpdateCampaignsRequest{Limit: 1, Offset: 1, SummaryOnly: true})
+	if len(page.Campaigns) != 1 || page.TotalCount != 2 || page.Campaigns[0].Id != olderID || page.Campaigns[0].Summary.GetSucceeded() != 1 {
+		t.Fatalf("second page: %+v", page)
+	}
+	details := list(&p2pstreamv1.ListAgentUpdateCampaignsRequest{CampaignId: olderID})
+	if len(details.Campaigns) != 1 || len(details.Campaigns[0].Assignments) != 1 || details.Campaigns[0].Assignments[0].Id != olderAssignment {
+		t.Fatalf("targeted campaign details: %+v", details)
+	}
+}

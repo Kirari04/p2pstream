@@ -1,4 +1,4 @@
-import { createRouter, createWebHashHistory } from 'vue-router';
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 
 const Overview = () => import('./views/Overview.vue');
 const Diagnostics = () => import('./views/Diagnostics.vue');
@@ -7,17 +7,17 @@ const Monitor = () => import('./views/Monitor.vue');
 const AgentHealth = () => import('./views/AgentHealth.vue');
 const AgentUpdates = () => import('./views/AgentUpdates.vue');
 const Settings = () => import('./views/Settings.vue');
+const SettingsManagementTlsRotation = () => import('./views/SettingsManagementTlsRotation.vue');
 const SettingsApiTokens = () => import('./views/SettingsApiTokens.vue');
 const SettingsEnvironments = () => import('./views/SettingsEnvironments.vue');
 const SettingsManagementTls = () => import('./views/SettingsManagementTls.vue');
-const SettingsManagementTlsRotation = () => import('./views/SettingsManagementTlsRotation.vue');
 const ProxyConfig = () => import('./views/ProxyConfig.vue');
 const TrafficPolicies = () => import('./views/TrafficPolicies.vue');
 const ResponseTemplates = () => import('./views/ResponseTemplates.vue');
 const TlsConfig = () => import('./views/TlsConfig.vue');
 const NotFound = () => import('./views/NotFound.vue');
 
-const routes = [
+const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/overview' },
   { path: '/overview', name: 'overview', component: Overview },
   {
@@ -53,13 +53,26 @@ const routes = [
   { path: '/proxy/:section(sites|listeners)', name: 'proxy', component: ProxyConfig },
   { path: '/proxy/:pathMatch(.*)*', redirect: '/proxy/sites' },
   { path: '/policies', redirect: '/policies/rate-limits' },
-  // WAF has route-backed sub-pages: /policies/waf (rules) and /policies/waf/captcha-providers.
+  // WAF rules live on the section path itself; the other WAF pages nest below
+  // it. Only the waf section accepts a nested page.
+  { path: '/policies/waf/rules', redirect: '/policies/waf' },
+  { path: '/policies/visitor-identity', redirect: '/policies/waf/geoip' },
   {
-    path: '/policies/:section(rate-limits|waf|waf/captcha-providers|access|cache|retries|traffic-shaper|visitor-identity)',
+    path: '/policies/:section(rate-limits|access|cache|retries|traffic-shaper)/:rest(.+)',
+    redirect: (to) => `/policies/${String(to.params.section)}`,
+  },
+  {
+    path: '/policies/:section(rate-limits|waf|access|cache|retries|traffic-shaper)/:wafSection(captcha-providers|geoip|trusted-proxies)?',
     name: 'policies',
     component: TrafficPolicies,
   },
-  { path: '/policies/:pathMatch(.*)*', redirect: '/policies/rate-limits' },
+  {
+    path: '/policies/:pathMatch(.*)*',
+    redirect: (to) => {
+      const [section] = Array.isArray(to.params.pathMatch) ? to.params.pathMatch : [to.params.pathMatch];
+      return section === 'waf' ? '/policies/waf' : '/policies/rate-limits';
+    },
+  },
   { path: '/templates', name: 'templates', component: ResponseTemplates },
   { path: '/tls', name: 'tls', component: TlsConfig },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFound },

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
 const managementDir = resolve(import.meta.dir, "..");
-const names = ["PLAYWRIGHT_SETUP_TOKEN", "PLAYWRIGHT_AGENT_TOKEN", "PLAYWRIGHT_ADMIN_PASSWORD"];
+const names = ["PLAYWRIGHT_AGENT_TOKEN", "PLAYWRIGHT_ADMIN_PASSWORD"];
 
 function run(code: string, extraEnv: Record<string, string> = {}) {
   const env = { ...process.env };
@@ -23,13 +23,13 @@ const runnerCode = `
   initializeFixtureCredentials();
   const initial = ${JSON.stringify(names)}.map(fixtureCredential);
   initializeFixtureCredentials();
-  const { defaultPassword, defaultSetupToken } = await import("./e2e/helpers/auth");
+  const { defaultPassword } = await import("./e2e/helpers/auth");
   const servers = createManagementWebServer({
     managementPort: "19081", frontendPort: "5173", dataDir: "/tmp/test-data",
     cacheDir: "/tmp/test-cache", binaryPath: "/tmp/test-binary", agentId: "test-agent", agentName: "Test Agent",
   });
   console.log(JSON.stringify({ initial, current: ${JSON.stringify(names)}.map(fixtureCredential),
-    defaultPassword, defaultSetupToken, servers, inherited: {
+    defaultPassword, servers, inherited: {
       ...Object.fromEntries(${JSON.stringify(names)}.map(name => [name, process.env[name]])),
       PLAYWRIGHT_FIXTURE_CREDENTIALS_INITIALIZED: process.env.PLAYWRIGHT_FIXTURE_CREDENTIALS_INITIALIZED,
     } }));
@@ -40,11 +40,10 @@ describe("Playwright fixture credentials", () => {
     const first = run(runnerCode, Object.fromEntries(names.map(name => [name, "inherited-static-value"])));
     expect(first.status).toBe(0);
     const initial = JSON.parse(first.stdout);
-    expect(new Set(initial.initial).size).toBe(3);
+    expect(new Set(initial.initial).size).toBe(2);
     for (const value of initial.initial) expect(value).toMatch(/^[0-9a-f]{64}$/);
     expect(initial.current).toEqual(initial.initial);
-    expect(initial.defaultSetupToken).toBe(initial.initial[0]);
-    expect(initial.defaultPassword).toBe(initial.initial[2]);
+    expect(initial.defaultPassword).toBe(initial.initial[1]);
     const worker = run(runnerCode, initial.inherited);
     expect(worker.status).toBe(0);
     expect(JSON.parse(worker.stdout).initial).toEqual(initial.initial);
@@ -58,10 +57,8 @@ describe("Playwright fixture credentials", () => {
     expect(result.status).toBe(0);
     const { servers, initial } = JSON.parse(result.stdout);
     const backend = servers[0];
-    expect(backend.env.PLAYWRIGHT_SETUP_TOKEN).toBe(initial[0]);
-    expect(backend.env.PLAYWRIGHT_AGENT_TOKEN).toBe(initial[1]);
+    expect(backend.env.PLAYWRIGHT_AGENT_TOKEN).toBe(initial[0]);
     expect(backend.command).toContain("MANAGEMENT_BIND_ADDRESS=127.0.0.1");
-    expect(backend.command).toContain('MANAGEMENT_SETUP_TOKEN="$PLAYWRIGHT_SETUP_TOKEN"');
     expect(backend.command).toContain('BOOTSTRAP_AGENT_TOKEN="$PLAYWRIGHT_AGENT_TOKEN"');
     expect(backend.command).toContain('AGENT_TOKEN="$PLAYWRIGHT_AGENT_TOKEN"');
     expect(servers[1].command).toContain("--host 127.0.0.1");

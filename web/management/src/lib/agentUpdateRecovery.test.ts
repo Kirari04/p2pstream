@@ -21,7 +21,7 @@ describe("agent update recovery", () => {
         { id: 5n, state: State.BLOCKED, cordoned: true, desiredAction: Action.ROLLBACK },
       ],
     });
-    expect(retryableUpdateAssignments(campaign).map((item) => item.id)).toEqual([1n, 5n]);
+    expect(retryableUpdateAssignments(campaign).map((item) => item.id)).toEqual([1n]);
     expect(updateRecoveryMessage(campaign)).toContain("Recover agents");
     campaign.state = CampaignState.COMPLETED;
     expect(retryableUpdateAssignments(campaign)).toEqual([]);

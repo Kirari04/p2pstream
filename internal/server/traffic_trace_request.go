@@ -133,8 +133,8 @@ func (a *App) newTrafficRequestTrace(r *http.Request, recorder *proxyResponseRec
 		requestID: requestID,
 		startedAt: time.Now(),
 		level:     level,
-		method:    r.Method,
-		host:      r.Host,
+		method:    strings.Clone(truncateProxyRequestContextValue(r.Method, 32)),
+		host:      strings.Clone(truncateProxyRequestContextValue(r.Host, 256)),
 		path:      safePath,
 		query:     redactSensitiveQuery(r.URL.RawQuery),
 		recorder:  recorder,
@@ -240,6 +240,9 @@ func redactSensitiveQuery(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
 	}
+	if len(rawQuery) > 4096 || strings.Count(rawQuery, "&") >= 32 {
+		return trafficTraceRedactedValue
+	}
 	values, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return ""
@@ -247,7 +250,7 @@ func redactSensitiveQuery(rawQuery string) string {
 	for key := range values {
 		values[key] = []string{trafficTraceRedactedValue}
 	}
-	return values.Encode()
+	return strings.Clone(truncateProxyRequestContextValue(values.Encode(), 512))
 }
 
 func publicTracePathForRequest(app *App, snap *publicProxySnapshot, listenerID int64, r *http.Request) string {

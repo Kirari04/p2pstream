@@ -14,7 +14,7 @@ import (
 )
 
 func TestCreateAgentGeneratesOpaquePublicID(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 
@@ -64,7 +64,7 @@ func TestCreateAgentGeneratesOpaquePublicID(t *testing.T) {
 }
 
 func TestCreateAgentRejectsReservedUserLabel(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 
@@ -80,7 +80,7 @@ func TestCreateAgentRejectsReservedUserLabel(t *testing.T) {
 }
 
 func TestAgentLabelsCreateUpdateAndPreserveSystemLabel(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 
@@ -129,7 +129,7 @@ func TestAgentLabelsCreateUpdateAndPreserveSystemLabel(t *testing.T) {
 }
 
 func TestAgentSelectorRouteTargetAPIValidationAndReadback(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	agent, token := createRegisteredAgent(t, client, cookie, "api-agent", "API Agent")

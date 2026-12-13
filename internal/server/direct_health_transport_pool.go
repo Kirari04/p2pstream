@@ -11,6 +11,7 @@ import (
 type directHealthTransportKey struct {
 	RouteTargetID               int64
 	TargetOrigin                string
+	DestinationPolicy           string
 	TLSSkipVerify               bool
 	ResponseHeaderTimeoutMillis int64
 }
@@ -32,7 +33,7 @@ func newDirectHealthTransportPool() *directHealthTransportPool {
 
 func (p *directHealthTransportPool) transport(target publicRouteTargetHealthConfig, timeout time.Duration) http.RoundTripper {
 	if p == nil {
-		return newDirectProxyHTTPTransport(target.TLSSkipVerify, timeout)
+		return newDirectProxyHTTPTransport(target, timeout)
 	}
 	key := directHealthTransportKeyForTarget(target, timeout)
 	p.mu.Lock()
@@ -40,7 +41,7 @@ func (p *directHealthTransportPool) transport(target publicRouteTargetHealthConf
 	if existing := p.entries[key]; existing != nil && existing.transport != nil {
 		return existing.transport
 	}
-	transport := newDirectProxyHTTPTransport(target.TLSSkipVerify, timeout)
+	transport := newDirectProxyHTTPTransport(target, timeout)
 	p.entries[key] = &pooledDirectHealthTransport{
 		key:       key,
 		transport: transport,
@@ -101,6 +102,7 @@ func directHealthTransportKeyForTarget(target publicRouteTargetHealthConfig, tim
 	return directHealthTransportKey{
 		RouteTargetID:               target.ID,
 		TargetOrigin:                directHealthTransportOrigin(target),
+		DestinationPolicy:           target.DestinationPolicy.key,
 		TLSSkipVerify:               target.TLSSkipVerify,
 		ResponseHeaderTimeoutMillis: int64(timeout / time.Millisecond),
 	}
@@ -120,14 +122,15 @@ func directHealthTransportOrigin(target publicRouteTargetHealthConfig) string {
 	return (&url.URL{Scheme: origin.Scheme, Host: origin.Host}).String()
 }
 
-func newDirectProxyHTTPTransport(tlsSkipVerify bool, responseHeaderTimeout time.Duration) *http.Transport {
+func newDirectProxyHTTPTransport(target publicRouteTargetHealthConfig, responseHeaderTimeout time.Duration) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
 	}
 	transport := base.Clone()
 	transport.ResponseHeaderTimeout = normalizeUpstreamResponseHeaderTimeout(responseHeaderTimeout)
-	if tlsSkipVerify {
+	target.DestinationPolicy.apply(transport)
+	if target.TLSSkipVerify {
 		if transport.TLSClientConfig == nil {
 			transport.TLSClientConfig = &tls.Config{}
 		} else {

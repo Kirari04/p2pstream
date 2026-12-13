@@ -13,7 +13,7 @@ import (
 )
 
 func TestPublicRouteTargetPoolAPIRoundTrip(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)
@@ -56,7 +56,7 @@ func TestPublicRouteTargetPoolAPIRoundTrip(t *testing.T) {
 }
 
 func TestPublicRouteTargetPoolValidation(t *testing.T) {
-	app := server.NewApp(testManagementConfig(config.Config{}), newTestDB(t))
+	app := server.NewApp(&config.Config{}, newTestDB(t))
 	_, client := newTestManagementClient(t, app)
 	cookie := createAdminSession(t, client)
 	cfg := getPublicProxyConfig(t, client, cookie)

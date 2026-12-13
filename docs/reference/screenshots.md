@@ -21,7 +21,7 @@ A visual reference for the current p2pstream management console. These images ar
   </figure>
 
   <figure class="doc-screenshot screenshot-tile">
-    <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic page showing live trace state, capture-detail controls, pause action, request flow through listeners and policy to routes and targets, and a keyboard node list">
+    <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic page showing live trace state, capture-detail controls, pause action, and request flow through listeners and policy to routes and targets">
     <figcaption>Monitor traffic flow</figcaption>
   </figure>
 
@@ -95,7 +95,7 @@ Configure hostnames, listener assignments, and routes in the [Site workspace](./
 
 <div class="screenshot-gallery screenshot-gallery-full">
   <figure class="doc-screenshot screenshot-tile">
-    <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="p2pstream Traffic policy WAF tab showing rule counts, execution order, Request tester, filterable WAF rules, captcha providers, and Visitor identity and GeoIP settings">
+    <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="p2pstream Traffic Policy WAF tab showing filterable WAF rules, captcha providers, and Visitor identity and GeoIP settings">
     <figcaption>WAF rules, captcha providers, and visitor identity</figcaption>
   </figure>
 

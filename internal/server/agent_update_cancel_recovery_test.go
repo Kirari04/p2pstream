@@ -96,8 +96,9 @@ func TestCancelledBlockedAgentUpdateAcceptsRollbackRecovery(t *testing.T) {
 				}
 				app.reconcileAgentUpdateMaintenance(ctx, time.Now().UTC())
 				signAgentUpdateTestReport(report, updaterPrivate)
-				if _, err := app.ReportAgentUpdate(ctx, connect.NewRequest(report)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-					t.Fatalf("timed-out rollback bypassed administrator recovery: %v", err)
+				receiptAck, err := app.ReportAgentUpdate(ctx, connect.NewRequest(report))
+				if err != nil || receiptAck.Msg.State != p2pstreamv1.AgentUpdateAssignmentState_AGENT_UPDATE_ASSIGNMENT_STATE_BLOCKED || !app.isAgentUpdateCordoned(agent.ID) {
+					t.Fatalf("timed-out rollback must be acknowledged without bypassing administrator recovery: %+v, %v", receiptAck, err)
 				}
 				retry := connect.NewRequest(&p2pstreamv1.RetryAgentUpdateAssignmentsRequest{CampaignId: campaignID, ExpectedCampaignGeneration: 3, AssignmentIds: []int64{assignmentID}})
 				retry.Header().Set("Cookie", header.Get("Cookie"))
@@ -114,7 +115,7 @@ func TestCancelledBlockedAgentUpdateAcceptsRollbackRecovery(t *testing.T) {
 				if err := database.QueryRowContext(ctx, `SELECT last_root_action_counter FROM agent_updater_identities WHERE agent_id=?`, agent.ID).Scan(&rootCounter); err != nil {
 					t.Fatal(err)
 				}
-				if rootCounter != 0 || !app.isAgentUpdateCordoned(agent.ID) {
+				if rootCounter != 1 || !app.isAgentUpdateCordoned(agent.ID) {
 					t.Fatal("obsolete receipt was treated as recovery evidence")
 				}
 				check.Counter = 4

@@ -135,6 +135,37 @@ func TestProxyRequestEventNeutralBatchDisqualifiersMatchGenerated(t *testing.T) 
 	}
 }
 
+func TestProxyRequestEventBatchCanceledAfterAutomaticRollback(t *testing.T) {
+	database := sql.OpenDB(&neutralStatementConnector{})
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tx, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inserter, err := PrepareProxyRequestEventInserter(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := proxyRequestNeutralEvents(proxyRequestEventInsertBatchRows)
+	if err := inserter.InsertBatch(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	// With one connection, Ping cannot finish until automatic rollback
+	// has closed the transaction's prepared statements.
+	if err := database.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, rows := range [][]InsertProxyRequestEventAtParams{events, events[:1]} {
+		if err := inserter.InsertBatch(ctx, rows); !errors.Is(err, context.Canceled) {
+			t.Errorf("%d rows after rollback: got %v, want cancellation", len(rows), err)
+		}
+	}
+}
+
 func TestProxyRequestEventNeutralBatchTransitionsRollbackAndRecover(t *testing.T) {
 	for _, transition := range []string{"neutral-to-fallback", "fallback-to-neutral"} {
 		for _, canceled := range []bool{false, true} {

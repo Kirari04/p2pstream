@@ -8,10 +8,9 @@ Use this on a new installation, after restoring an empty database, or when you n
 
 ## Prerequisites
 
-- The server is running.
+- The server is running. Keep management access restricted to trusted operators until you create the first administrator.
 - No management users exist yet for first setup.
 - You can reach the management URL, usually `https://your-server:8081`.
-- You have the setup token from `MANAGEMENT_SETUP_TOKEN` or from the server startup log.
 
 ## Steps
 
@@ -23,22 +22,19 @@ docker compose restart p2pstream
 ```
 :::
 
-1. Open the management URL in a browser.
-2. Include the setup token in the URL, for example `https://your-server:8081/?setup_token=<token>`.
-3. On **Setup admin**, create the primary administrator account.
-4. Use a username with 3 to 64 lowercase letters, numbers, underscores, or hyphens.
-5. Use a password with at least 12 characters.
-6. Log in and open **Overview**, then use **Proxy -> Listeners** to configure public endpoints and **Proxy -> Sites** to manage hostnames, listener assignments, routes, and route targets. New sites stay as drafts until you publish them.
+1. If your deployment provides `MANAGEMENT_SETUP_TOKEN`, use that token. Otherwise, from the Compose directory on the server, read the current setup token with `docker compose exec p2pstream cat /data/setup-token`. For a binary installation, read `setup-token` in `CONFIG_DIR`. A restart replaces a generated token. A direct, loopback-only installation without a configured management proxy or public URL can omit it.
+2. Open the management URL and paste the token into **Setup Admin**. Enter a username with 3 to 64 lowercase letters, numbers, underscores, or hyphens, and a password with at least 12 characters and at most 72 UTF-8 bytes.
+3. Select **Create administrator** to create the account and sign in.
+4. Open **Overview**, then use **Proxy -> Listeners** to configure public endpoints and **Proxy -> Sites** to manage hostnames, listener assignments, routes, and route targets. New Sites stay as drafts until you publish them.
 
 ## Runtime Rules
 
 | Area | Behavior |
 | --- | --- |
 | Usernames | Normalized to lowercase and limited to lowercase letters, numbers, underscores, and hyphens. |
-| Passwords | Minimum length is 12 characters. |
-| Setup token | Required only before the first admin exists. Configured values require at least 32 random characters. If `MANAGEMENT_SETUP_TOKEN` is unset, a generated token is printed once at startup. |
+| Passwords | Use at least 12 characters and at most 72 UTF-8 bytes. |
 | Sessions | Stored in SQLite and expire after 7 days. |
-| Cookie security | Session cookie is HTTP-only, SameSite Lax, and Secure when management TLS is enabled, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`. |
+| Cookie security | Session cookie is HTTP-only, SameSite Lax, and Secure when management TLS is enabled, the public URL uses HTTPS, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`. |
 
 ## Verification
 
@@ -49,7 +45,7 @@ After login, the **Overview** dashboard should load with live proxy status, requ
 - **System**: **Environments** and **API tokens**.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/first_login_setup_admin.png" alt="p2pstream Setup Admin screen showing setup token, username, password, and confirm password fields">
+  <img src="../assets/new/first_login_setup_admin.png" alt="p2pstream Setup Admin screen with username and password fields">
   <figcaption>The setup form creates the first administrator during the setup window. After the first user exists, the server switches to the normal login page.</figcaption>
 </figure>
 
@@ -68,7 +64,6 @@ After login, the **Overview** dashboard should load with live proxy status, requ
 | Symptom | Fix |
 | --- | --- |
 | Setup window expired and no users exist | Restart the server and create the first admin within 5 minutes. |
-| Setup says token is required | Use the URL from the server log, or set `MANAGEMENT_SETUP_TOKEN` and restart before first setup. |
 | Forgot an existing password | Reset the user against the same SQLite database. |
 | Reset command uses the wrong database | Run it in the container or pass the same `CONFIG_DIR` or `--database-url` used by the server. |
 
@@ -84,7 +79,7 @@ Binary/systemd recovery:
 CONFIG_DIR=/var/lib/p2pstream p2pstream users reset-password admin
 ```
 
-The reset command updates the user password and revokes active sessions for that user.
+The reset command revokes the user’s sessions and **all management API tokens on this instance**. Issue new tokens for remote environments and integrations after recovery.
 
 ## Next Steps
 

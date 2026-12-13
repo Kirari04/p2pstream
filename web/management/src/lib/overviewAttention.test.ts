@@ -37,6 +37,31 @@ describe("overviewAttention", () => {
     expect(JSON.stringify(items)).not.toContain(hostileLabel);
   });
 
+  test("routes a repeated proxy error to the affected listeners once", () => {
+    const items = deriveOverviewAttention({
+      status: status(ProxyState.ERROR, "bind failed", [
+        listenerStatus({ listenerId: 1n, state: ProxyState.ERROR, lastError: "bind failed" }),
+        listenerStatus({ listenerId: 2n, state: ProxyState.ERROR, lastError: "address in use" }),
+        listenerStatus({ listenerId: 3n, state: ProxyState.UNSPECIFIED }),
+      ]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      key: "listener-errors", title: "2 listeners have runtime errors", actionRoute: "/proxy/listeners",
+    });
+    expect(items[0]?.detail).toContain("bind failed");
+  });
+
+  test("keeps distinct errors with identical long prefixes", () => {
+    const prefix = "x".repeat(300);
+    const items = deriveOverviewAttention({
+      status: status(ProxyState.ERROR, prefix + "a", [
+        listenerStatus({ listenerId: 1n, state: ProxyState.ERROR, lastError: prefix + "b" }),
+      ]),
+    });
+    expect(items.map(({ key }) => key)).toEqual(["proxy-error", "listener-errors"]);
+  });
+
   test("reports stopped proxy, down listeners, and disconnected enabled agents", () => {
     const items = deriveOverviewAttention({
       status: status(ProxyState.STOPPED, "", [

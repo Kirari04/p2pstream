@@ -451,11 +451,13 @@ func setupAdmin(ctx context.Context, t *testing.T, client p2pstreamv1connect.Age
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		_, err := client.SetupAdmin(ctx, connect.NewRequest(&p2pstreamv1.SetupAdminRequest{
-			Username:   smokeAdminUsername,
-			Password:   requiredSmokeCredential(t, "SMOKE_ADMIN_PASSWORD"),
-			SetupToken: requiredSmokeCredential(t, "MANAGEMENT_SETUP_TOKEN"),
-		}))
+		setupReq := connect.NewRequest(&p2pstreamv1.SetupAdminRequest{
+			Username: smokeAdminUsername,
+			Password: requiredSmokeCredential(t, "SMOKE_ADMIN_PASSWORD"),
+		})
+		token, _ := os.ReadFile("/data/setup-token")
+		setupReq.Header().Set("X-P2PStream-Setup-Token", strings.TrimSpace(string(token)))
+		_, err := client.SetupAdmin(ctx, setupReq)
 		if err == nil || connect.CodeOf(err) == connect.CodeFailedPrecondition {
 			return
 		}

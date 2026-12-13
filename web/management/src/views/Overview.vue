@@ -3,16 +3,11 @@ import { computed, inject, ref } from "vue";
 import {
   ArrowRight as ArrowRightIcon,
   CircleAlert as ErrorIcon,
-  ShieldCheck as HealthyIcon,
   TriangleAlert as WarningIcon,
 } from "@lucide/vue";
-import { NDataTable, NTag } from "naive-ui";
+import { NButton, NButtonGroup, NDataTable } from "naive-ui";
 import type { DataTableColumns } from "naive-ui";
-import MetricCard from "@/components/ui/MetricCard.vue";
-import MetricStrip from "@/components/ui/MetricStrip.vue";
-import PageHeader from "@/components/ui/PageHeader.vue";
-import SectionCard from "@/components/ui/SectionCard.vue";
-import SegmentedControl from "@/components/ui/SegmentedControl.vue";
+import PageHeader from "@/components/kit/PageHeader.vue";
 import { dashboardKey, publicProxyConfigKey } from "@/composables/managementContextKeys";
 import {
   ProxyState,
@@ -40,6 +35,7 @@ import {
   windowByLabel,
   type DashboardTrafficBucketView,
 } from "@/lib/dashboardStats";
+import { listenerAvailability } from "@/lib/publicListenerPresentation";
 import { deriveOverviewAttention } from "@/lib/overviewAttention";
 
 type HotspotTab = "listeners" | "targets" | "routes" | "agents";
@@ -57,13 +53,13 @@ const status = computed(() => dashboardValue.value?.status ?? null);
 const agentStreamCapacity = computed(() => dashboardValue.value?.agentStreamCapacity ?? null);
 const generatedAt = computed(() => dashboardValue.value?.generatedAtUnixMillis ?? BigInt(Date.now()));
 const selectedWindow = computed(() => windowByLabel(dashboardValue.value, selectedWindowLabel.value));
-const allWindows = computed(() => dashboardValue.value?.windows ?? []);
-const hasAnyProxyEvents = computed(() => allWindows.value.some((window) => window.proxyRequests > 0n));
 
 const proxyState = computed(() => status.value?.proxy?.state ?? ProxyState.UNSPECIFIED);
 const proxyIsRunning = computed(() => proxyState.value === ProxyState.RUNNING || status.value?.proxyRunning === true);
 const listeners = computed(() => config.value?.listeners ?? []);
-const listenerStatuses = computed(() => config.value?.proxy?.listeners ?? status.value?.proxy?.listeners ?? []);
+const listenerStatuses = computed(() =>
+  config.value?.proxy?.listeners.length ? config.value.proxy.listeners : status.value?.proxy?.listeners ?? [],
+);
 const routeTargets = computed(() => config.value?.routeTargets ?? []);
 const routes = computed(() => config.value?.routes ?? []);
 const agents = computed(() => config.value?.agents ?? []);
@@ -71,13 +67,24 @@ const rateLimitRules = computed(() => config.value?.rateLimitRules ?? []);
 const trafficShaperRules = computed(() => config.value?.trafficShaperRules ?? []);
 const tlsCertificates = computed(() => config.value?.tlsCertificates ?? []);
 
-const enabledListeners = computed(() => listeners.value.filter((listener) => listener.enabled).length);
-const runningListeners = computed(() => listenerStatuses.value.filter((listener) => listener.running && !listener.disabled).length);
+const enabledListeners = computed(() => listeners.value.filter((listener) => listener.enabled));
+const listenerRuntime = computed(() => listenerAvailability(
+  enabledListeners.value.map(({ id }) => id),
+  new Map(listenerStatuses.value.map((listener) => [listener.listenerId, listener])),
+));
 const enabledAgents = computed(() => agents.value.filter((agent) => agent.enabled).length);
 const connectedAgents = computed(() => agents.value.filter((agent) => agent.connected).length);
 const activeAgentRequests = computed(() => agents.value.reduce((sum, agent) => sum + Number(agent.activeRequests || 0n), 0));
 const fleetUptime = computed(() => fleetUptimePercent(dashboardValue.value?.agentUptimeSummaries));
 const statusCounts = computed(() => statusClassCounts(dashboardValue.value?.statusClasses));
+const hasOutcomeData = computed(() => Boolean(
+  selectedWindow.value?.proxySlowRequests || dashboardValue.value?.topErrorKinds.length || Object.values(statusCounts.value).some((count) => count > 0n),
+));
+const hasHotspots = computed(() => {
+  const current = dashboardValue.value;
+  if (!current) return false;
+  return [current.topListeners, current.topRouteTargets, current.topRoutes, current.topAgents].some((rows) => rows.length > 0);
+});
 const trafficBuckets = computed(() => filledTrafficBuckets(dashboardValue.value?.trafficBuckets, generatedAt.value));
 const maxBucketRequests = computed(() => Math.max(1, ...trafficBuckets.value.map((bucket) => Number(bucket.requests))));
 const cacheLookups = computed(() => cacheLookupRequests(selectedWindow.value));
@@ -114,44 +121,44 @@ const hotspotColumns = computed<DataTableColumns<DashboardProxyDimensionSummary>
   {
     title: "Name",
     key: "name",
-    minWidth: 200,
+    minWidth: 220,
     ellipsis: { tooltip: true },
     render: (row) => row.label,
   },
   {
     title: "Requests",
     key: "requests",
-    width: 100,
+    width: 130,
     render: (row) => formatNumber(row.requests),
   },
   {
     title: "Success",
     key: "success",
-    width: 90,
+    width: 110,
     render: rowSuccess,
   },
   {
     title: "Non-success",
     key: "nonSuccess",
-    width: 100,
+    width: 130,
     render: (row) => formatNumber(rowNonSuccess(row)),
   },
   {
     title: "Avg latency",
     key: "avgLatency",
-    width: 100,
+    width: 130,
     render: (row) => formatDuration(row.avgDurationMs),
   },
   {
     title: "Down",
     key: "down",
-    width: 90,
+    width: 120,
     render: (row) => formatBytes(row.responseBytes),
   },
   {
     title: "Up",
     key: "up",
-    width: 90,
+    width: 120,
     render: (row) => formatBytes(row.requestBytes),
   },
 ]);
@@ -161,7 +168,7 @@ const configSnapshot = computed(() => {
   const agentTargets = routeTargets.value.filter((target) => target.targetType === PublicRouteTargetType.PROXY && target.transport === PublicRouteTargetTransport.AGENT).length;
   const staticTargets = routeTargets.value.filter((target) => target.targetType === PublicRouteTargetType.STATIC).length;
   return [
-    { label: "Listeners", value: `${enabledListeners.value}/${listeners.value.length}`, detail: `${runningListeners.value} running` },
+    { label: "Listeners", value: `${enabledListeners.value.length}/${listeners.value.length}`, detail: "enabled / total" },
     { label: "Targets", value: formatNumber(BigInt(routeTargets.value.length)), detail: `${directTargets} direct, ${agentTargets} agent, ${staticTargets} static` },
     { label: "Routes", value: `${routes.value.filter((route) => route.enabled).length}/${routes.value.length}`, detail: "enabled / total" },
     { label: "Rate limits", value: `${rateLimitRules.value.filter((rule) => rule.enabled).length}/${rateLimitRules.value.length}`, detail: "enabled / total" },
@@ -187,16 +194,6 @@ function proxyStateLabel(state: ProxyState): string {
   }
 }
 
-function proxyStateTone(state: ProxyState): "success" | "warning" | "error" | "muted" {
-  const signal = proxyStateClass(state);
-  if (signal === "signal-good") return "success";
-  if (signal === "signal-warn") return "warning";
-  if (signal === "signal-bad") return "error";
-  return "muted";
-}
-
-const windowOptions = windowLabels.map((label) => ({ value: label, label }));
-
 function proxyStateClass(state: ProxyState): string {
   if (state === ProxyState.RUNNING || proxyIsRunning.value) return "signal-good";
   if (state === ProxyState.STARTING || state === ProxyState.STOPPING) return "signal-warn";
@@ -206,7 +203,7 @@ function proxyStateClass(state: ProxyState): string {
 
 function selectedRequestRate(): string {
   const rate = requestsPerSecond(selectedWindow.value, generatedAt.value);
-  if (rate === null) return "—";
+  if (rate === null) return "-";
   return `${rate >= 10 ? rate.toFixed(0) : rate.toFixed(2)} /s`;
 }
 
@@ -229,7 +226,7 @@ function rowNonSuccess(row: DashboardProxyDimensionSummary): bigint {
 }
 
 function rowSuccess(row: DashboardProxyDimensionSummary): string {
-  if (row.requests === 0n) return "—";
+  if (row.requests === 0n) return "-";
   return formatPercent(Number(row.success) / Math.max(1, Number(row.requests)));
 }
 
@@ -264,46 +261,79 @@ function hotspotRowKey(row: DashboardProxyDimensionSummary): string {
 </script>
 
 <template>
-  <div class="overview-page">
-    <PageHeader title="Proxy overview" description="Health, traffic, and configuration signals for the selected environment.">
-      <template v-if="dashboardValue && status" #actions>
-        <SegmentedControl v-model="selectedWindowLabel" :options="windowOptions" label="Dashboard window" />
+  <div v-if="dashboardValue && status" class="overview-page">
+    <PageHeader title="Overview" class="overview-header">
+      <div class="overview-health" role="status">
+        <span class="signal-dot" :class="proxyStateClass(proxyState)" aria-hidden="true" />
+        <span>Proxy {{ proxyStateLabel(proxyState).toLowerCase() }}</span>
+        <span v-if="listenerRuntime.total">{{ listenerRuntime.label }}</span>
+        <span v-else>No enabled listeners</span>
+      </div>
+      <template #actions>
+        <NButtonGroup class="window-tabs" role="group" aria-label="Dashboard window" size="small">
+          <NButton
+            v-for="window in windowLabels"
+            :key="window"
+            attr-type="button"
+            :aria-pressed="selectedWindowLabel === window"
+            :type="selectedWindowLabel === window ? 'primary' : 'default'"
+            @click="selectedWindowLabel = window"
+          >
+            {{ window }}
+          </NButton>
+        </NButtonGroup>
       </template>
     </PageHeader>
 
-    <SectionCard v-if="!dashboardValue || !status" class="overview-waiting" role="status" aria-live="polite">
-      <div class="overview-waiting__body">
-        <h2>Waiting for dashboard metrics</h2>
-        <p>No dashboard snapshot is available yet. This page retries automatically.</p>
-        <router-link to="/monitor/diagnostics/overview" class="overview-link">Open diagnostics</router-link>
-      </div>
-    </SectionCard>
+    <section class="status-summary" aria-label="Overview metrics">
+      <dl class="status-summary__facts">
+        <div>
+          <dt>Requests</dt>
+          <dd>{{ formatNumber(selectedWindow?.proxyRequests) }}</dd>
+          <small>{{ selectedRequestRate() }}</small>
+        </div>
+        <div>
+          <dt>Success</dt>
+          <dd>{{ selectedWindow?.proxyRequests ? formatPercent(successRate(selectedWindow)) : '—' }}</dd>
+          <small v-if="selectedWindow?.proxyRequests">{{ formatNumber(nonSuccessRequests(selectedWindow)) }} non-success</small>
+        </div>
+        <div>
+          <dt>Latency</dt>
+          <dd>{{ selectedWindow?.proxyRequests ? formatDuration(selectedWindow?.proxyAvgDurationMs) : '—' }}</dd>
+          <small v-if="selectedWindow?.proxyRequests">max {{ formatDuration(selectedWindow?.proxyMaxDurationMs) }}</small>
+        </div>
+        <div>
+          <dt>Throughput</dt>
+          <dd>{{ selectedDownloadRate() }}</dd>
+          <small>up {{ selectedUploadRate() }}</small>
+        </div>
+        <div>
+          <dt>Agents</dt>
+          <dd>{{ connectedAgents }}/{{ enabledAgents }}</dd>
+          <small>{{ agentsMetricSubline() }}</small>
+        </div>
+        <div>
+          <dt>Tunnel streams</dt>
+          <dd>{{ formatNumber(agentStreamCapacity?.totalInUse) }}/{{ formatNumber(agentStreamCapacity?.totalCapacity) }}</dd>
+          <small>
+            pooled {{ formatNumber(agentStreamCapacity?.pooledInUse) }}/{{ formatNumber(agentStreamCapacity?.pooledCapacity) }}
+            · {{ formatNumber(agentStreamCapacity?.closing) }} closing
+            · {{ formatNumber(agentStreamCapacity?.waiters) }} waiting
+          </small>
+        </div>
+      </dl>
+    </section>
 
-    <template v-else>
-
-    <MetricStrip variant="tiles" label="Proxy health" class="overview-health">
-      <MetricCard label="Proxy health" :value="proxyStateLabel(proxyState)" :tone="proxyStateTone(proxyState)" dot text-value :detail="`${runningListeners}/${enabledListeners} listeners running`" wrap-detail />
-      <MetricCard label="Requests" :value="formatNumber(selectedWindow?.proxyRequests)" :detail="selectedRequestRate()" />
-      <MetricCard label="Success" :value="selectedWindow?.proxyRequests ? formatPercent(successRate(selectedWindow)) : '—'" :detail="selectedWindow?.proxyRequests ? `${formatNumber(nonSuccessRequests(selectedWindow))} non-success` : 'Needs traffic'" />
-      <MetricCard label="Latency" :value="formatDuration(selectedWindow?.proxyAvgDurationMs)" :detail="`max ${formatDuration(selectedWindow?.proxyMaxDurationMs)}`" />
-      <MetricCard label="Throughput" :value="selectedDownloadRate()" :detail="`up ${selectedUploadRate()}`" />
-      <MetricCard label="Agents" :value="`${connectedAgents}/${enabledAgents}`" :detail="agentsMetricSubline()" />
-      <MetricCard
-        label="Tunnel streams"
-        :value="`${formatNumber(agentStreamCapacity?.totalInUse)}/${formatNumber(agentStreamCapacity?.totalCapacity)}`"
-         wrap-detail
-        :detail="`pooled ${formatNumber(agentStreamCapacity?.pooledInUse)}/${formatNumber(agentStreamCapacity?.pooledCapacity)} · ${formatNumber(agentStreamCapacity?.closing)} closing · ${formatNumber(agentStreamCapacity?.waiters)} waiting`"
-      />
-    </MetricStrip>
-
-    <SectionCard title="Needs attention" description="Runtime and configuration signals that may affect public traffic." flush aria-live="polite">
-      <template v-if="attentionItems.length" #badge>
-        <NTag size="small" :bordered="false" :type="attentionItems.some((item) => item.severity === 'error') ? 'error' : 'warning'">
+    <section v-if="attentionItems.length" class="attention-panel" aria-labelledby="attention-title" aria-live="polite">
+      <div class="attention-panel__heading">
+        <h2 id="attention-title">Needs attention</h2>
+        <span class="attention-panel__count">
           {{ attentionItems.length }} {{ attentionItems.length === 1 ? "signal" : "signals" }}
-        </NTag>
-      </template>
-      <ul v-if="attentionItems.length" class="attention-list">
-        <li v-for="item in attentionItems" :key="item.key" class="attention-row" :class="`attention-row--${item.severity}`">
+        </span>
+      </div>
+
+      <div class="attention-list">
+        <article v-for="item in attentionItems" :key="item.key" class="attention-row" :class="`attention-row--${item.severity}`">
           <ErrorIcon v-if="item.severity === 'error'" class="attention-row__icon" aria-hidden="true" />
           <WarningIcon v-else class="attention-row__icon" aria-hidden="true" />
           <div class="attention-row__copy">
@@ -314,225 +344,351 @@ function hotspotRowKey(row: DashboardProxyDimensionSummary): string {
             {{ item.actionLabel }}
             <ArrowRightIcon aria-hidden="true" />
           </router-link>
-        </li>
-      </ul>
-      <div v-else class="attention-row attention-row--healthy">
-        <HealthyIcon class="attention-row__icon" aria-hidden="true" />
-        <div class="attention-row__copy">
-          <h3>No urgent signals</h3>
-          <p>The proxy, enabled listeners, connected agents, and traffic policy checks look healthy.</p>
-        </div>
-        <router-link to="/monitor/diagnostics/overview" class="attention-row__action">
-          Open diagnostics
-          <ArrowRightIcon aria-hidden="true" />
-        </router-link>
+        </article>
       </div>
-    </SectionCard>
+    </section>
 
-    <div class="overview-main-grid">
-      <SectionCard title="Traffic trend" description="Last 60 minutes, grouped into five-minute buckets.">
-        <template #actions>
-          <span class="overview-meta">{{ formatNumber(trafficBuckets.reduce((sum, bucket) => sum + bucket.requests, 0n)) }} requests</span>
-        </template>
-        <template v-if="trafficBuckets.some((bucket) => bucket.requests > 0n)">
-          <div class="trend-legend" aria-hidden="true">
-            <span><i class="trend-legend__swatch trend-legend__swatch--requests" />Requests</span>
-            <span><i class="trend-legend__swatch trend-legend__swatch--errors" />Non-success</span>
+    <section class="overview-main-grid" :class="{ 'overview-main-grid--split': hasOutcomeData }">
+      <div class="dashboard-panel trend-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Traffic trend</h2>
+            <p>Last hour in five-minute buckets.</p>
           </div>
-          <div class="trend-bars" aria-hidden="true">
-            <div
-              v-for="bucket in trafficBuckets"
-              :key="bucket.bucketUnixMillis.toString()"
-              class="trend-slot"
-              :title="bucketTitle(bucket)"
-            >
+        </div>
+
+        <div v-if="trafficBuckets.some((bucket) => bucket.requests > 0n)" class="trend-bars" aria-hidden="true">
+          <div
+            v-for="bucket in trafficBuckets"
+            :key="bucket.bucketUnixMillis.toString()"
+            class="trend-slot"
+            :title="bucketTitle(bucket)"
+          >
+            <div class="trend-track">
               <div class="trend-bar" :style="bucketBarStyle(bucket)">
                 <div class="trend-error" :style="{ height: bucketErrorHeight(bucket) }" />
               </div>
             </div>
           </div>
-          <ul class="visually-hidden" aria-label="Traffic trend values">
-            <li v-for="bucket in trafficBuckets" :key="`accessible-${bucket.bucketUnixMillis.toString()}`">
-              {{ bucketTitle(bucket) }}
-            </li>
-          </ul>
-        </template>
-        <div v-else class="stable-empty">
-          <strong>{{ hasAnyProxyEvents ? "No proxy traffic in the last hour." : "No proxy requests recorded yet." }}</strong>
-          <span v-if="!hasAnyProxyEvents">Start a listener and send traffic through the proxy to populate these metrics.</span>
         </div>
-      </SectionCard>
+        <ul v-if="trafficBuckets.some((bucket) => bucket.requests > 0n)" class="visually-hidden" aria-label="Traffic trend values">
+          <li v-for="bucket in trafficBuckets" :key="`accessible-${bucket.bucketUnixMillis.toString()}`">
+            {{ bucketTitle(bucket) }}
+          </li>
+        </ul>
+        <div v-else class="stable-empty">No proxy traffic in the last hour.</div>
+      </div>
 
-      <SectionCard title="Problem signals" description="Selected window plus last-hour error kinds.">
-        <template #actions>
-          <NTag size="small" :bordered="false" :type="selectedWindow?.proxySlowRequests ? 'warning' : 'default'">
-            {{ formatNumber(selectedWindow?.proxySlowRequests) }} slow
-          </NTag>
-          <router-link to="/monitor/diagnostics/overview" class="overview-link">View diagnostics</router-link>
-        </template>
-        <dl class="status-class-grid">
-          <div v-for="label in ['2xx', '3xx', '4xx', '5xx']" :key="label" class="status-class" :class="{ [`status-class--${label}`]: Boolean(statusCounts[label]) }">
-            <dt>{{ label }}</dt>
-            <dd>{{ formatNumber(statusCounts[label]) }}</dd>
+      <div v-if="hasOutcomeData" class="dashboard-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Response outcomes</h2>
+            <p v-if="selectedWindow?.proxySlowRequests" class="warning-text">{{ formatNumber(selectedWindow?.proxySlowRequests) }} slow requests in this window.</p>
           </div>
-        </dl>
+          <div class="panel-actions">
+            <router-link to="/monitor/diagnostics/overview" class="diagnostics-link">View diagnostics</router-link>
+          </div>
+        </div>
+
+        <div class="status-class-grid">
+          <div v-for="label in ['2xx', '3xx', '4xx', '5xx']" :key="label" class="status-class">
+            <span>{{ label }}</span>
+            <strong>{{ formatNumber(statusCounts[label]) }}</strong>
+          </div>
+        </div>
+
         <div class="error-list">
           <div v-for="error in dashboardValue.topErrorKinds" :key="error.label" class="error-row" :title="error.label">
             <span>{{ errorKindLabel(error.label) }}</span>
             <strong>{{ formatNumber(error.requests) }}</strong>
           </div>
-          <div v-if="!dashboardValue.topErrorKinds.length" class="stable-empty stable-empty--compact">No proxy failures in the last hour.</div>
+          <div v-if="!dashboardValue.topErrorKinds.length" class="stable-empty">No proxy failures in the last hour.</div>
         </div>
-      </SectionCard>
-    </div>
+      </div>
+    </section>
 
-    <SectionCard title="Cache behavior" description="Selected window, based on retained proxy request events.">
-      <template #badge>
-        <NTag size="small" :bordered="false" :type="cacheHasActivity ? 'default' : 'warning'">{{ formatNumber(cacheActivity) }} cache events</NTag>
-      </template>
-      <MetricStrip variant="tiles" label="Cache behavior">
-        <MetricCard label="Hit rate" :value="cacheLookups ? formatPercent(cacheHitRate(selectedWindow)) : '—'" :detail="`${formatNumber(cacheLookups)} lookups`" />
-        <MetricCard label="Hits" :value="formatNumber(selectedWindow?.proxyCacheHits)" :detail="`served ${formatBytes(selectedWindow?.proxyCacheHitBytes)}`" />
-        <MetricCard label="Misses" :value="formatNumber(selectedWindow?.proxyCacheMisses)" :detail="`${formatNumber(selectedWindow?.proxyCacheStored)} stored, ${formatBytes(selectedWindow?.proxyCacheStoredBytes)}`" />
-        <MetricCard label="Bypass" :value="formatNumber(selectedWindow?.proxyCacheBypasses)" :detail="`${formatNumber(selectedWindow?.proxyCacheStoreFailed)} store failed`" />
-      </MetricStrip>
-      <p v-if="!cacheHasActivity" class="overview-meta cache-empty">No cache activity in this window.</p>
-    </SectionCard>
+    <section v-if="cacheHasActivity" class="dashboard-panel cache-panel">
+      <div class="panel-heading">
+        <div>
+          <h2>Cache</h2>
+        </div>
+      </div>
 
-    <SectionCard title="Hotspots" description="Top in the last hour." flush>
-      <template #actions>
-        <SegmentedControl v-model="activeHotspotTab" :options="hotspotTabs.map((tab) => ({ value: tab.key, label: tab.label }))" label="Hotspot dimension" />
-      </template>
+      <div class="cache-stat-grid">
+        <div class="cache-stat">
+          <span>Hit rate</span>
+          <strong>{{ formatPercent(cacheHitRate(selectedWindow)) }}</strong>
+          <small>{{ formatNumber(cacheLookups) }} lookups</small>
+        </div>
+        <div class="cache-stat">
+          <span>Hits</span>
+          <strong>{{ formatNumber(selectedWindow?.proxyCacheHits) }}</strong>
+          <small>served {{ formatBytes(selectedWindow?.proxyCacheHitBytes) }}</small>
+        </div>
+        <div class="cache-stat">
+          <span>Misses</span>
+          <strong>{{ formatNumber(selectedWindow?.proxyCacheMisses) }}</strong>
+          <small>{{ formatNumber(selectedWindow?.proxyCacheStored) }} stored, {{ formatBytes(selectedWindow?.proxyCacheStoredBytes) }}</small>
+        </div>
+        <div class="cache-stat">
+          <span>Bypass</span>
+          <strong>{{ formatNumber(selectedWindow?.proxyCacheBypasses) }}</strong>
+          <small>{{ formatNumber(selectedWindow?.proxyCacheStoreFailed) }} store failed</small>
+        </div>
+      </div>
+
+    </section>
+
+    <section v-if="hasHotspots" class="dashboard-panel">
+      <div class="panel-heading">
+        <div>
+          <h2>Hotspots</h2>
+          <p>Busiest in the last hour.</p>
+        </div>
+        <NButtonGroup class="mini-tabs" role="group" aria-label="Hotspot dimension" size="small">
+          <NButton
+            v-for="tab in hotspotTabs"
+            :key="tab.key"
+            attr-type="button"
+            :aria-pressed="activeHotspotTab === tab.key"
+            :type="activeHotspotTab === tab.key ? 'primary' : 'default'"
+            @click="activeHotspotTab = tab.key"
+          >
+            {{ tab.label }}
+          </NButton>
+        </NButtonGroup>
+      </div>
+
       <NDataTable
+        v-if="hotspotRows.length"
         :columns="hotspotColumns"
         :data="hotspotRows"
         :row-key="hotspotRowKey"
         :pagination="false"
         :bordered="false"
-       
-        :scroll-x="770"
+        :single-line="false"
+        :scroll-x="960"
         size="small"
       />
-    </SectionCard>
+      <p v-else class="stable-empty">No traffic for this dimension in the last hour.</p>
+    </section>
 
-    <SectionCard title="Configuration snapshot" description="Current proxy objects loaded in management config.">
-      <MetricStrip label="Configuration snapshot">
-        <MetricCard v-for="item in configSnapshot" :key="item.label" :label="item.label" :value="String(item.value)" :detail="item.detail" />
-      </MetricStrip>
-    </SectionCard>
-    </template>
+    <section class="dashboard-panel">
+      <div class="panel-heading">
+        <div>
+          <h2>Configuration</h2>
+        </div>
+      </div>
+      <div class="snapshot-grid">
+        <div v-for="item in configSnapshot" :key="item.label" class="snapshot-item">
+          <span>{{ item.label }}</span>
+          <strong>{{ item.value }}</strong>
+          <small>{{ item.detail }}</small>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .overview-page {
   display: grid;
+  gap: 1rem;
   min-width: 0;
-  gap: 1.25rem;
 }
 
-.overview-waiting__body {
+.window-tabs,
+.mini-tabs {
+  flex-shrink: 0;
+}
+
+.signal-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  flex: 0 0 auto;
+  border-radius: 999px;
+}
+
+.signal-good { background: var(--app-success); }
+.signal-warn { background: var(--app-warning); }
+.signal-bad { background: var(--app-error); }
+.signal-muted { background: var(--app-text-muted); }
+
+/* ---------- Health summary ---------- */
+
+.status-summary {
   display: grid;
-  justify-items: start;
-  gap: 0.375rem;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-panel);
 }
 
-.overview-waiting__body h2 {
-  color: var(--app-text);
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.overview-waiting__body p {
-  color: var(--app-text-muted);
-  font-size: 0.8125rem;
+.overview-header {
+  margin-bottom: 0;
 }
 
 .overview-health {
-  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
-}
-
-
-.overview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  margin-top: 0.25rem;
   color: var(--app-text-muted);
   font-size: 0.8125rem;
 }
 
-.overview-link {
-  color: var(--app-accent);
-  font-size: 0.8125rem;
-  font-weight: 500;
+.status-summary__facts dt,
+.status-summary__facts small {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
-.overview-link:hover {
-  text-decoration: underline;
+.status-summary__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.status-summary__facts > div {
+  display: grid;
+  min-width: 0;
+  align-content: center;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--app-border-subtle);
+  padding: 0.875rem 1rem;
+}
+
+.status-summary__facts > div:nth-child(odd) {
+  border-right: 1px solid var(--app-border-subtle);
+}
+
+.status-summary__facts > div:last-child {
+  grid-column: 1 / -1;
+  border-bottom: 0;
+}
+
+.status-summary__facts dd {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+/* ---------- Attention ---------- */
+
+.attention-panel {
+  overflow: hidden;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  background: var(--app-panel);
+}
+
+.attention-panel__heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.125rem;
+}
+
+.attention-panel__heading h2,
+.attention-row h3 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+.attention-row p {
+  max-width: 70ch;
+  margin: 0.25rem 0 0;
+  color: var(--app-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.attention-panel__count {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--app-warning) 12%, var(--app-panel));
+  color: var(--app-warning);
+  font-size: 0.75rem;
+  font-weight: 650;
+  padding: 0.25rem 0.625rem;
 }
 
 .attention-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  border-top: 1px solid var(--app-border-subtle);
 }
 
 .attention-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.875rem;
-  padding: 0.875rem 1.25rem;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: start;
+  padding: 0.875rem 1.125rem;
 }
 
-.attention-list .attention-row + .attention-row {
+.attention-row + .attention-row {
   border-top: 1px solid var(--app-border-subtle);
 }
 
-.attention-row__icon {
-  width: 1.125rem;
-  height: 1.125rem;
-  color: var(--app-text-muted);
+.attention-row--error {
+  background: color-mix(in srgb, var(--app-error) 5%, var(--app-panel));
 }
 
-.attention-row--error .attention-row__icon { color: var(--app-error); }
-.attention-row--warning .attention-row__icon { color: var(--app-warning); }
-.attention-row--healthy .attention-row__icon { color: var(--app-success); }
+.attention-row--warning {
+  background: color-mix(in srgb, var(--app-warning) 5%, var(--app-panel));
+}
+
+.attention-row__icon {
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.125rem;
+  flex: 0 0 auto;
+}
+
+.attention-row--error .attention-row__icon {
+  color: var(--app-error);
+}
+
+.attention-row--warning .attention-row__icon {
+  color: var(--app-warning);
+}
 
 .attention-row__copy {
-  display: grid;
   min-width: 0;
-  gap: 0.125rem;
-}
-
-.attention-row__copy h3 {
-  color: var(--app-text);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.attention-row__copy p {
-  color: var(--app-text-muted);
-  font-size: 0.8125rem;
-  overflow-wrap: anywhere;
 }
 
 .attention-row__action {
   display: inline-flex;
+  min-height: 2rem;
   align-items: center;
-  gap: 0.25rem;
+  justify-content: center;
+  gap: 0.375rem;
+  grid-column: 2;
+  justify-self: start;
   border-radius: 6px;
   color: var(--app-accent);
   font-size: 0.8125rem;
-  font-weight: 500;
-  padding: 0.25rem 0.375rem;
-  white-space: nowrap;
+  font-weight: 600;
 }
 
 .attention-row__action:hover {
-  background: var(--app-accent-soft);
+  color: color-mix(in srgb, var(--app-accent) 80%, var(--app-text));
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .attention-row__action:focus-visible {
-  outline: 2px solid var(--app-focus);
-  outline-offset: 1px;
+  outline: 3px solid var(--app-focus);
+  outline-offset: 2px;
 }
 
 .attention-row__action svg {
@@ -540,63 +696,98 @@ function hotspotRowKey(row: DashboardProxyDimensionSummary): string {
   height: 0.875rem;
 }
 
+/* ---------- Panels ---------- */
+
 .overview-main-grid {
   display: grid;
-  gap: 1.25rem;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-}
-
-.trend-legend {
-  display: flex;
   gap: 1rem;
-  margin-bottom: 0.75rem;
+}
+
+.dashboard-panel {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 8px;
+  background: var(--app-panel);
+  padding: 0.875rem 1rem;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.panel-heading h2 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.panel-heading p {
+  margin: 0.25rem 0 0;
   color: var(--app-text-muted);
-  font-size: 0.75rem;
+  font-size: 0.82rem;
 }
 
-.trend-legend span {
+.panel-actions {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 0.45rem;
+}
+
+.diagnostics-link {
+  display: inline-flex;
+  min-height: 1.55rem;
   align-items: center;
-  gap: 0.375rem;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  background: var(--app-panel);
+  color: var(--app-text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0 0.55rem;
+  white-space: nowrap;
 }
 
-.trend-legend__swatch {
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 2px;
+.diagnostics-link:hover {
+  background: var(--app-border-subtle);
 }
 
-.trend-legend__swatch--requests { background: var(--app-accent); }
-.trend-legend__swatch--errors { background: var(--app-error); }
+/* ---------- Trend ---------- */
 
 .trend-bars {
   display: grid;
-  height: 11rem;
   grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.35rem;
+  height: 12rem;
   align-items: end;
-  gap: 2px;
-  border-bottom: 1px solid var(--app-border-subtle);
 }
 
-.trend-slot {
-  display: flex;
+.trend-slot,
+.trend-track {
   min-width: 0;
   height: 100%;
-  align-items: end;
-  justify-content: center;
-  border-radius: 4px 4px 0 0;
 }
 
-.trend-slot:hover {
-  background: var(--app-hover);
+.trend-track {
+  display: flex;
+  align-items: end;
+  overflow: hidden;
+  border-radius: 3px 3px 0 0;
+  background: var(--app-panel-muted);
 }
 
 .trend-bar {
   position: relative;
-  width: min(100%, 1.75rem);
+  width: 100%;
   height: 100%;
-  overflow: hidden;
-  border-radius: 4px 4px 0 0;
+  min-height: 0;
   background: var(--app-accent);
   transform-origin: bottom center;
   transition: transform 160ms ease;
@@ -607,121 +798,202 @@ function hotspotRowKey(row: DashboardProxyDimensionSummary): string {
   right: 0;
   bottom: 0;
   left: 0;
-  border-top: 2px solid var(--app-panel);
   background: var(--app-error);
 }
 
+/* ---------- Fact grids ---------- */
+
+.status-class-grid,
+.snapshot-grid,
+.cache-stat-grid {
+  display: grid;
+  gap: 0.6rem;
+}
+
 .status-class-grid {
-  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.5rem;
 }
 
-.status-class {
+.cache-stat-grid {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+}
+
+.snapshot-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.status-class,
+.snapshot-item,
+.cache-stat {
   display: grid;
-  gap: 0.125rem;
-  border-radius: 8px;
-  background: var(--app-panel-muted);
-  padding: 0.625rem 0.75rem;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.25rem 0.75rem;
 }
 
-.status-class dt {
+.status-class + .status-class,
+.snapshot-item + .snapshot-item,
+.cache-stat + .cache-stat {
+  border-left: 1px solid var(--app-border-subtle);
+}
+
+.status-class span,
+.snapshot-item span,
+.cache-stat span {
   color: var(--app-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 650;
 }
 
-.status-class dd {
+.status-class strong,
+.snapshot-item strong,
+.cache-stat strong {
   color: var(--app-text);
-  font-family: var(--font-mono);
   font-size: 1rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.status-class--4xx dd { color: var(--app-warning); }
-.status-class--5xx dd { color: var(--app-error); }
+.snapshot-item small,
+.cache-stat small {
+  overflow: hidden;
+  color: var(--app-text-muted);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .error-list {
   display: grid;
-  margin-top: 0.75rem;
+  gap: 0.45rem;
 }
 
 .error-row {
-  display: flex;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  border-top: 1px solid var(--app-border-subtle);
-  padding: 0.5rem 0;
-  font-size: 0.8125rem;
+  border-top: 1px solid var(--app-border);
+  padding-top: 0.45rem;
 }
 
 .error-row span {
-  min-width: 0;
   overflow: hidden;
-  color: var(--app-text-muted);
+  color: var(--app-text);
+  font-size: 0.8rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .error-row strong {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  color: var(--app-error);
+  font-size: 0.8rem;
+  font-weight: 650;
 }
 
 .stable-empty {
-  display: grid;
-  min-height: 9rem;
-  place-content: center;
-  gap: 0.25rem;
-  border-radius: 8px;
-  background: var(--app-panel-muted);
+  border-top: 1px solid var(--app-border-subtle);
+  padding-top: 0.625rem;
   color: var(--app-text-muted);
   font-size: 0.8125rem;
-  padding: 1rem;
-  text-align: center;
 }
 
-.stable-empty strong {
-  color: var(--app-text);
-  font-weight: 600;
-}
 
-.stable-empty--compact {
-  min-height: 0;
-  margin-top: 0.25rem;
-  background: transparent;
-  padding: 0.5rem 0;
-  text-align: left;
-  place-content: start;
-}
 
-.cache-empty {
-  margin-top: 0.75rem;
-}
+/* ---------- Responsive ---------- */
 
-@media (max-width: 1023px) {
-  .overview-main-grid {
-    grid-template-columns: minmax(0, 1fr);
+@media (min-width: 640px) {
+  .status-summary__facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 639px) {
+  .status-summary__facts > div,
+  .status-summary__facts > div:nth-child(odd) {
+    border-right: 1px solid var(--app-border-subtle);
+    border-bottom: 0;
+  }
+
+  .status-summary__facts > div:last-child {
+    grid-column: auto;
+    border-right: 0;
+  }
+
   .attention-row {
-    grid-template-columns: auto minmax(0, 1fr);
-    padding-inline: 1rem;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
   }
 
   .attention-row__action {
-    grid-column: 2;
-    justify-self: start;
+    grid-column: 3;
+    justify-self: end;
+    white-space: nowrap;
+  }
+
+  .snapshot-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cache-stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .status-summary__facts {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .overview-main-grid--split {
+    grid-template-columns: minmax(0, 1.35fr) minmax(20rem, 0.65fr);
+  }
+}
+
+@media (min-width: 1280px) {
+  .snapshot-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .panel-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .window-tabs,
+  .mini-tabs {
+    width: 100%;
   }
 
   .status-class-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trend-bars {
+    gap: 0.25rem;
+    height: 9rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .attention-panel__heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .attention-panel__count {
+    align-self: flex-start;
+  }
+
+  .status-class + .status-class:nth-child(odd),
+  .snapshot-item + .snapshot-item:nth-child(odd),
+  .cache-stat + .cache-stat:nth-child(odd) {
+    border-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trend-bar {
+    transition: none;
   }
 }
 </style>

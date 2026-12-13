@@ -81,6 +81,7 @@ type publicAccessProviderConfig struct {
 	ForwardAuthURL                    string
 	ParsedURL                         *url.URL
 	Timeout                           time.Duration
+	destinationPolicyKey              string
 	TLSSkipVerify                     bool
 	SubjectHeader                     string
 	UserHeader                        string
@@ -129,15 +130,20 @@ type publicAccessPolicyConfig struct {
 
 func publicAccessProviderRowToConfig(row db.PublicAccessProvider) (publicAccessProviderConfig, error) {
 	providerType := normalizePublicAccessProviderType(row.ProviderType)
+	policy, err := loadDestinationPolicy(row.DestinationPolicyJson, providerType == publicAccessProviderTypeForwardAuth)
+	if err != nil {
+		return publicAccessProviderConfig{}, err
+	}
 	config := publicAccessProviderConfig{
-		ID:            row.ID,
-		Name:          row.Name,
-		ProviderType:  providerType,
-		Enabled:       row.Enabled != 0,
-		SubjectHeader: http.CanonicalHeaderKey(row.SubjectHeader),
-		UserHeader:    http.CanonicalHeaderKey(row.UserHeader),
-		EmailHeader:   http.CanonicalHeaderKey(row.EmailHeader),
-		GroupsHeader:  http.CanonicalHeaderKey(row.GroupsHeader),
+		destinationPolicyKey: policy.key,
+		ID:                   row.ID,
+		Name:                 row.Name,
+		ProviderType:         providerType,
+		Enabled:              row.Enabled != 0,
+		SubjectHeader:        http.CanonicalHeaderKey(row.SubjectHeader),
+		UserHeader:           http.CanonicalHeaderKey(row.UserHeader),
+		EmailHeader:          http.CanonicalHeaderKey(row.EmailHeader),
+		GroupsHeader:         http.CanonicalHeaderKey(row.GroupsHeader),
 	}
 	switch providerType {
 	case publicAccessProviderTypeForwardAuth:
@@ -157,7 +163,7 @@ func publicAccessProviderRowToConfig(row db.PublicAccessProvider) (publicAccessP
 		if timeout < minPublicAccessTimeoutMillis || timeout > maxPublicAccessTimeoutMillis {
 			return publicAccessProviderConfig{}, errors.New("timeout must be between 100 and 30000 milliseconds")
 		}
-		transport := newDirectPooledHTTPTransport(row.TlsSkipVerify != 0, time.Duration(timeout)*time.Millisecond, 32)
+		transport := newDirectPooledHTTPTransport(policy, row.TlsSkipVerify != 0, time.Duration(timeout)*time.Millisecond, 32)
 		transport.MaxResponseHeaderBytes = maxPublicForwardAuthHeaderBytes
 		if transport.TLSClientConfig == nil {
 			transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -301,9 +307,10 @@ func publicAccessUserRowToConfig(row db.PublicAccessUser) (publicAccessUserConfi
 }
 
 type publicAccessProviderTransportSignature struct {
-	ForwardAuthURL string
-	Timeout        time.Duration
-	TLSSkipVerify  bool
+	ForwardAuthURL    string
+	Timeout           time.Duration
+	DestinationPolicy string
+	TLSSkipVerify     bool
 }
 
 func reconcilePublicAccessProviderTransports(previous, current *publicProxySnapshot) {
@@ -346,9 +353,10 @@ func closePublicAccessProviderIdleConnections(snap *publicProxySnapshot) {
 
 func publicAccessProviderTransportSignatureFor(provider publicAccessProviderConfig) publicAccessProviderTransportSignature {
 	return publicAccessProviderTransportSignature{
-		ForwardAuthURL: provider.ForwardAuthURL,
-		Timeout:        provider.Timeout,
-		TLSSkipVerify:  provider.TLSSkipVerify,
+		ForwardAuthURL:    provider.ForwardAuthURL,
+		Timeout:           provider.Timeout,
+		DestinationPolicy: provider.destinationPolicyKey,
+		TLSSkipVerify:     provider.TLSSkipVerify,
 	}
 }
 
@@ -1044,6 +1052,7 @@ func publicAccessProviderToProto(row db.PublicAccessProvider) *p2pstreamv1.Publi
 		Enabled:                           row.Enabled != 0,
 		ForwardAuthUrl:                    row.ForwardAuthUrl,
 		TimeoutMillis:                     row.TimeoutMillis,
+		DestinationPolicy:                 destinationPolicyToProto(row.DestinationPolicyJson),
 		TlsSkipVerify:                     row.TlsSkipVerify != 0,
 		SubjectHeader:                     row.SubjectHeader,
 		UserHeader:                        row.UserHeader,

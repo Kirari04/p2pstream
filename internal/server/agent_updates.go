@@ -178,7 +178,17 @@ func (a *App) createAgentUpdaterEnrollmentToken(ctx context.Context, agentID int
 		return "", time.Time{}, err
 	}
 	if activeAssignments != 0 {
-		return "", time.Time{}, connect.NewError(connect.CodeFailedPrecondition, errors.New("cannot replace updater enrollment authority during an active assignment"))
+		var repairable bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM agent_updater_identities
+			WHERE agent_id=? AND enabled=1 AND pinned_repository=? AND authority_key_id=? AND authority_epoch=?
+		)`, agentID, bootstrap.PinnedRepository, authorityIdentity.KeyID, int64(authorityIdentity.Epoch)).Scan(&repairable)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		if !repairable {
+			return "", time.Time{}, connect.NewError(connect.CodeFailedPrecondition, errors.New("repair during an active assignment requires the existing updater identity and authority"))
+		}
 	}
 	var generation int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(enrollment_generation),0)+1 FROM (SELECT enrollment_generation FROM agent_updater_enrollment_tokens WHERE agent_id=? UNION ALL SELECT enrollment_generation FROM agent_updater_identities WHERE agent_id=?)`, agentID, agentID).Scan(&generation); err != nil {
@@ -313,7 +323,18 @@ func (a *App) EnrollAgentUpdater(ctx context.Context, req *connect.Request[p2pst
 		return nil, publicDBError(err)
 	}
 	if activeAssignments != 0 {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("updater identity cannot change during an active assignment"))
+		var sameIdentity bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM agent_updater_identities
+			WHERE agent_id=? AND enabled=1 AND updater_public_key=? AND activator_public_key=?
+			  AND os=? AND arch=? AND pinned_repository=? AND authority_key_id=? AND authority_epoch=?
+		)`, agentID, m.UpdaterPublicKey, m.ActivatorPublicKey, osName, arch, boundRepository, boundAuthorityKeyID, boundAuthorityEpoch).Scan(&sameIdentity)
+		if err != nil {
+			return nil, publicDBError(err)
+		}
+		if !sameIdentity {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("repair during an active assignment must retain the enrolled updater and activator keys"))
+		}
 	}
 	receipt := agentupdateauth.EnrollmentReceipt{
 		AgentPublicID: m.AgentPublicId, UpdaterKeyID: updaterKeyID, UpdaterPublicKeySHA256: updaterKeyID,
@@ -379,7 +400,7 @@ func (a *App) GetAgentUpdateOverview(ctx context.Context, req *connect.Request[p
 			}
 		}
 	}
-	rows, err := a.DB.QueryContext(ctx, `SELECT a.id,a.public_id,a.name,COALESCE(i.enabled,0),COALESCE(i.updater_version,''),i.last_seen_at,COALESCE(x.id,0),COALESCE(x.state,'') FROM agents a LEFT JOIN agent_updater_identities i ON i.agent_id=a.id LEFT JOIN agent_update_assignments x ON x.agent_id=a.id AND (x.state NOT IN ('succeeded','failed','cancelled') OR (x.state='failed' AND x.desired_action='rollback')) ORDER BY a.id`)
+	rows, err := a.DB.QueryContext(ctx, `SELECT a.id,a.public_id,a.name,COALESCE(i.enabled,0),COALESCE(i.updater_version,''),i.last_seen_at,COALESCE(x.id,0),COALESCE(x.campaign_id,0),COALESCE(x.state,'') FROM agents a LEFT JOIN agent_updater_identities i ON i.agent_id=a.id LEFT JOIN agent_update_assignments x ON x.agent_id=a.id AND (x.state NOT IN ('succeeded','failed','cancelled') OR (x.state='failed' AND x.desired_action='rollback')) ORDER BY a.id`)
 	if err != nil {
 		return nil, publicDBError(err)
 	}
@@ -389,7 +410,7 @@ func (a *App) GetAgentUpdateOverview(ctx context.Context, req *connect.Request[p
 		var enrolled int64
 		var state string
 		var updaterLastSeen sql.NullTime
-		if err := rows.Scan(&item.AgentId, &item.AgentPublicId, &item.Name, &enrolled, &item.UpdaterVersion, &updaterLastSeen, &item.ActiveAssignmentId, &state); err != nil {
+		if err := rows.Scan(&item.AgentId, &item.AgentPublicId, &item.Name, &enrolled, &item.UpdaterVersion, &updaterLastSeen, &item.ActiveAssignmentId, &item.ActiveCampaignId, &state); err != nil {
 			return nil, publicDBError(err)
 		}
 		item.UpdaterEnrolled = enrolled == 1
@@ -520,6 +541,16 @@ func (a *App) ListAgentUpdateCampaigns(ctx context.Context, req *connect.Request
 	if limit < 1 || limit > agentUpdateCampaignListMaxLimit {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("limit must be between 1 and 100"))
 	}
+	if id := req.Msg.GetCampaignId(); id != 0 {
+		if id < 0 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("campaign_id must not be negative"))
+		}
+		campaign, err := a.getAgentUpdateCampaign(ctx, id, req.Msg.GetSummaryOnly())
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&p2pstreamv1.ListAgentUpdateCampaignsResponse{Campaigns: []*p2pstreamv1.AgentUpdateCampaign{campaign}, TotalCount: 1}), nil
+	}
 	offset := req.Msg.GetOffset()
 	if offset < 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("offset must not be negative"))
@@ -555,7 +586,7 @@ func (a *App) ListAgentUpdateCampaigns(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, publicDBError(err)
 	}
-	campaigns, err := a.agentUpdateCampaignProtos(ctx, rows)
+	campaigns, err := a.agentUpdateCampaignProtos(ctx, rows, req.Msg.GetSummaryOnly())
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +691,7 @@ func (a *App) changeAgentUpdateCampaignState(ctx context.Context, req *connect.R
 		// restore routing immediately instead of leaving an agent fenced until a
 		// later resume/cancel operation. Cordons with any signed authorization
 		// remain untouched and fail closed.
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_update_assignments SET state='staged',cordoned=0,updated_at=? WHERE campaign_id=? AND state='cordoned' AND desired_action='none' AND authorization_action='' AND cordoned=1`, now, req.Msg.CampaignId); err != nil {
+		if _, err := tx.ExecContext(ctx, unwindAgentUpdateDrainsSQL, now, req.Msg.CampaignId); err != nil {
 			return nil, publicDBError(err)
 		}
 	} else if state == "running" {
@@ -677,7 +708,10 @@ func (a *App) changeAgentUpdateCampaignState(ctx context.Context, req *connect.R
 	}
 	var committedCordons []campaignCordonState
 	if state == "cancelled" || state == "paused" {
-		rows, err := tx.QueryContext(ctx, `SELECT agent_id,cordoned FROM agent_update_assignments WHERE campaign_id=?`, req.Msg.CampaignId)
+		rows, err := tx.QueryContext(ctx, `SELECT affected.agent_id, EXISTS (
+			SELECT 1 FROM agent_update_assignments current
+			WHERE current.agent_id=affected.agent_id AND current.cordoned=1
+		) FROM agent_update_assignments affected WHERE affected.campaign_id=?`, req.Msg.CampaignId)
 		if err != nil {
 			return nil, publicDBError(err)
 		}
@@ -757,7 +791,7 @@ func (a *App) RetryAgentUpdateAssignments(ctx context.Context, req *connect.Requ
 		}
 		retryAgentIDs[id] = agentID
 		switch {
-		case state == "blocked" && cordoned == 1:
+		case state == "blocked" && cordoned == 1 && action != "rollback":
 			retries[id] = retryRollback
 		case campaignState != "cancelled" && cordoned == 0 && (state == "blocked" || state == "cancelled" || (state == "failed" && action == "none")):
 			retries[id] = retryStage
@@ -974,6 +1008,8 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 		(assignment.State == "awaiting_tunnel" || assignment.State == "healthy_dwell" || assignment.State == "blocked") &&
 		((assignment.AuthorizationAction == "activate" && m.FailureCode == "activation_failed") ||
 			(assignment.AuthorizationAction == "rollback" && m.FailureCode == "rollback_failed"))
+	rootDeliveryTimedOut := assignment.State == "blocked" && assignment.DesiredAction == "none" &&
+		assignment.Cordoned == 1 && assignment.FailureCode == "root_action_timeout"
 	if assignment.State == "blocked" && assignment.DesiredAction == "none" {
 		matchesCommittedFailure := m.State == p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_FAILED &&
 			m.FailureCode == assignment.FailureCode && m.FailureDetail == assignment.FailureDetail
@@ -981,7 +1017,10 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 			assignment.RootActionCompletedAt.Valid && m.ManifestSha256 == assignment.RootResultManifestSha256 &&
 			m.BinarySha256 == assignment.RootResultArtifactSha256 && m.RunningVersion == assignment.RootResultVersion &&
 			m.RunningCommit == assignment.RootResultCommit
-		matchesCommittedOutcome = matchesCommittedOutcome || matchesCommittedFailure || matchesCommittedHealth
+		matchesTimedOutFailure := rootDeliveryTimedOut && m.State == p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_FAILED &&
+			((assignment.AuthorizationAction == "activate" && m.FailureCode == "activation_failed") ||
+				(assignment.AuthorizationAction == "rollback" && m.FailureCode == "rollback_failed"))
+		matchesCommittedOutcome = matchesCommittedOutcome || matchesCommittedFailure || matchesCommittedHealth || matchesTimedOutFailure
 	}
 	if matchesCommittedOutcome {
 		if m.Counter < uint64(identity.LastCounter) {
@@ -1065,6 +1104,11 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 		}
 		state, action = "staged", "none"
 	case p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_ACTIVATED:
+		if rootDeliveryTimedOut {
+			// Record verified proof so the worker can drain its outbox. The
+			// campaign remains paused and the activation requires recovery.
+			break
+		}
 		if action != "activate" || cordoned != 1 || (state != "cordoned" && state != "activating") {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("assignment is not cordoned for activation"))
 		}
@@ -1100,6 +1144,9 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 		// Administrator cancellation can request rollback while preserving the
 		// blocked phase. Accept its verified root receipt, including assignments
 		// persisted by older servers, and retain the fresh-tunnel recovery gate.
+		if rootDeliveryTimedOut {
+			break
+		}
 		if action != "rollback" || cordoned != 1 || (state != "failed" && state != "blocked" && state != "cordoned" && state != "activating" && state != "awaiting_tunnel" && state != "healthy_dwell") {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("assignment is not cordoned for rollback"))
 		}
@@ -1163,6 +1210,11 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 		}
 	}
 	assignmentUpdatedAt := now
+	failureCode, failureDetail := boundedString(m.FailureCode, 128), boundedString(m.FailureDetail, agentUpdateMaxFailureDetail)
+	if rootDeliveryTimedOut && (isActivation || isRollback) {
+		failureCode = assignment.AuthorizationAction + "_receipt_delayed"
+		failureDetail = "The signed result arrived after the delivery deadline. Recover this agent to verify its running build and restore routing."
+	}
 	preserveEvidenceAnchor := m.State == p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_DOWNLOADING ||
 		(m.State == p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_HEALTHY && assignment.State == "healthy_dwell" && assignment.HealthyAt.Valid)
 	if preserveEvidenceAnchor && !assignment.UpdatedAt.IsZero() {
@@ -1172,23 +1224,23 @@ func (a *App) ReportAgentUpdate(ctx context.Context, req *connect.Request[p2pstr
 		// deadline; last_report_at still records every authenticated heartbeat.
 		assignmentUpdatedAt = assignment.UpdatedAt
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE agent_update_assignments SET state=?,desired_action=?,cordoned=?,failure_code=?,failure_detail=?,attested_manifest_sha256=?,attested_binary_sha256=?,attested_activation_counter=?,activation_nonce_hash=?,authorization_action=?,authorization_server_version=?,command_sequence=?,authorization_nonce=?,authorization_sha256=?,authorization_payload=?,authorization_signature=?,authorization_issued_at=?,authorization_expires_at=?,root_action_counter=?,root_action_receipt_payload=?,root_action_receipt_signature=?,root_action_completed_at=?,root_result_kind=?,root_result_manifest_sha256=?,root_result_version=?,root_result_commit=?,root_result_release_sequence=?,root_result_security_epoch=?,root_result_os=?,root_result_arch=?,root_result_artifact_name=?,root_result_artifact_size=?,root_result_artifact_sha256=?,running_version=?,running_commit=?,observed_version=?,observed_commit=?,activated_at=?,fresh_tunnel_at=?,healthy_at=?,last_report_at=?,updated_at=? WHERE id=? AND generation=?`, state, action, cordoned, boundedString(m.FailureCode, 128), boundedString(m.FailureDetail, agentUpdateMaxFailureDetail), attestedManifest, attestedBinary, attestedCounter, nonceHash, authorizationAction, authorizationServerVersion, commandSequence, authorizationNonce, authorizationSHA256, authorizationPayload, authorizationSignature, authorizationIssuedAt, authorizationExpiresAt, rootActionCounter, rootActionPayload, rootActionSignature, rootActionCompletedAt, rootResultKind, rootResultManifest, rootResultVersion, rootResultCommit, rootResultSequence, rootResultSecurityEpoch, rootResultOS, rootResultArch, rootResultArtifactName, rootResultArtifactSize, rootResultArtifactSHA256, runningVersion, runningCommit, chooseString(isActivation || isRollback, "", assignment.ObservedVersion), chooseString(isActivation || isRollback, "", assignment.ObservedCommit), activatedAt, freshTunnelAt, healthyAt, now, assignmentUpdatedAt, assignment.ID, assignment.Generation)
+	result, err := tx.ExecContext(ctx, `UPDATE agent_update_assignments SET state=?,desired_action=?,cordoned=?,failure_code=?,failure_detail=?,attested_manifest_sha256=?,attested_binary_sha256=?,attested_activation_counter=?,activation_nonce_hash=?,authorization_action=?,authorization_server_version=?,command_sequence=?,authorization_nonce=?,authorization_sha256=?,authorization_payload=?,authorization_signature=?,authorization_issued_at=?,authorization_expires_at=?,root_action_counter=?,root_action_receipt_payload=?,root_action_receipt_signature=?,root_action_completed_at=?,root_result_kind=?,root_result_manifest_sha256=?,root_result_version=?,root_result_commit=?,root_result_release_sequence=?,root_result_security_epoch=?,root_result_os=?,root_result_arch=?,root_result_artifact_name=?,root_result_artifact_size=?,root_result_artifact_sha256=?,running_version=?,running_commit=?,observed_version=?,observed_commit=?,activated_at=?,fresh_tunnel_at=?,healthy_at=?,last_report_at=?,updated_at=? WHERE id=? AND generation=?`, state, action, cordoned, failureCode, failureDetail, attestedManifest, attestedBinary, attestedCounter, nonceHash, authorizationAction, authorizationServerVersion, commandSequence, authorizationNonce, authorizationSHA256, authorizationPayload, authorizationSignature, authorizationIssuedAt, authorizationExpiresAt, rootActionCounter, rootActionPayload, rootActionSignature, rootActionCompletedAt, rootResultKind, rootResultManifest, rootResultVersion, rootResultCommit, rootResultSequence, rootResultSecurityEpoch, rootResultOS, rootResultArch, rootResultArtifactName, rootResultArtifactSize, rootResultArtifactSHA256, runningVersion, runningCommit, chooseString(isActivation || isRollback, "", assignment.ObservedVersion), chooseString(isActivation || isRollback, "", assignment.ObservedCommit), activatedAt, freshTunnelAt, healthyAt, now, assignmentUpdatedAt, assignment.ID, assignment.Generation)
 	if err != nil {
 		return nil, publicDBError(err)
 	}
 	if count, _ := result.RowsAffected(); count != 1 {
 		return nil, connect.NewError(connect.CodeAborted, errors.New("assignment generation changed"))
 	}
-	if m.State == p2pstreamv1.AgentUpdaterReportState_AGENT_UPDATER_REPORT_STATE_FAILED && pauseCampaignForFailure {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, assignment.CampaignID); err != nil {
-			return nil, publicDBError(err)
-		}
+	if pauseCampaignForFailure {
+		err = a.commitAgentUpdatePauseLocked(ctx, tx, assignment.CampaignID, now)
+	} else {
+		err = tx.Commit()
 	}
-	if err := tx.Commit(); err != nil {
+	if err != nil {
 		return nil, publicDBError(err)
 	}
-	a.appendAgentUpdateEvent(ctx, assignment.CampaignID, assignment.ID, identity.AgentID, "updater_report", boundedString(m.FailureCode, 128))
-	if isActivation || isRollback {
+	a.appendAgentUpdateEvent(ctx, assignment.CampaignID, assignment.ID, identity.AgentID, "updater_report", failureCode)
+	if (isActivation || isRollback) && !rootDeliveryTimedOut {
 		// The activator restarts and health-checks the agent before it can report
 		// the durable activation attestation. Force the tunnel that was established
 		// before this committed edge to reconnect so fresh_tunnel_at can only be
@@ -1423,10 +1475,19 @@ func (a *App) reconcileAgentUpdateMaintenance(ctx context.Context, now time.Time
 
 	campaigns := make(map[int64]agentUpdateCampaignRow)
 	campaignAgents := make(map[int64]int64)
+	releasedPausedDrains := make(map[int64]bool)
 	for _, item := range items {
 		campaignAgents[item.campaignID] = item.agentID
 		switch {
 		case item.state == "cordoned" && item.action == "none":
+			if item.campaignState == "paused" {
+				// Reconcile reversible drains left behind by older versions.
+				if !releasedPausedDrains[item.campaignID] {
+					a.pauseAgentUpdateCampaignLocked(ctx, item.campaignID, now)
+					releasedPausedDrains[item.campaignID] = true
+				}
+				continue
+			}
 			x, c, err := activeAgentUpdateAssignmentQuery(ctx, a.DB, item.agentID)
 			if err != nil || x.ID != item.id {
 				continue
@@ -1477,6 +1538,53 @@ func (a *App) reconcileAgentUpdateMaintenance(ctx context.Context, now time.Time
 	}
 }
 
+const unwindAgentUpdateDrainsSQL = `UPDATE agent_update_assignments SET state='staged',cordoned=0,updated_at=? WHERE campaign_id=? AND state='cordoned' AND desired_action='none' AND authorization_action='' AND cordoned=1`
+
+// Commit the pause and release reversible drains together. Signed root actions
+// keep their routing fences until recovery proves which build is running.
+func (a *App) commitAgentUpdatePauseLocked(ctx context.Context, tx *sql.Tx, campaignID int64, now time.Time, released ...int64) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, campaignID); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, unwindAgentUpdateDrainsSQL+` RETURNING agent_id`, now, campaignID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var agentID int64
+		if err := rows.Scan(&agentID); err != nil {
+			rows.Close()
+			return err
+		}
+		released = append(released, agentID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, agentID := range released {
+		a.clearAgentUpdateCordon(agentID)
+	}
+	return nil
+}
+
+func (a *App) pauseAgentUpdateCampaignLocked(ctx context.Context, campaignID int64, now time.Time) {
+	tx, err := a.DB.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		err = a.commitAgentUpdatePauseLocked(ctx, tx, campaignID, now)
+	}
+	if err != nil {
+		log.Warn().Err(err).Int64("campaign_id", campaignID).Msg("Failed to pause managed update campaign and release reversible drains")
+	}
+}
+
 func (a *App) finalizeCompletedAgentUpdateCampaignsLocked(ctx context.Context, now time.Time) error {
 	_, err := a.DB.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='completed',generation=generation+1,completed_at=?,updated_at=? WHERE state='running' AND NOT EXISTS (SELECT 1 FROM agent_update_assignments x WHERE x.campaign_id=agent_update_campaigns.id AND (x.state NOT IN ('succeeded','failed','cancelled') OR (x.state='failed' AND x.desired_action='rollback')))`, now, now)
 	return err
@@ -1495,10 +1603,7 @@ func (a *App) blockTimedOutAgentUpdateStageLocked(ctx context.Context, item agen
 	if count, _ := result.RowsAffected(); count != 1 {
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, item.campaignID); err != nil {
-		return
-	}
-	if err := tx.Commit(); err != nil {
+	if err := a.commitAgentUpdatePauseLocked(ctx, tx, item.campaignID, now); err != nil {
 		return
 	}
 	a.appendAgentUpdateEvent(ctx, item.campaignID, item.id, item.agentID, "stage_timeout", "campaign paused; retry required")
@@ -1517,10 +1622,7 @@ func (a *App) blockTimedOutAgentUpdateRootActionLocked(ctx context.Context, item
 	if count, _ := result.RowsAffected(); count != 1 {
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, item.campaignID); err != nil {
-		return
-	}
-	if err := tx.Commit(); err != nil {
+	if err := a.commitAgentUpdatePauseLocked(ctx, tx, item.campaignID, now); err != nil {
 		return
 	}
 	a.appendAgentUpdateEvent(ctx, item.campaignID, item.id, item.agentID, "root_action_timeout", "signed action removed from desired state; escaped authorization remains possible, so the agent stays cordoned and requires administrator rollback")
@@ -1890,12 +1992,16 @@ func agentUpdateAssignmentScanDestinations(x *agentUpdateAssignmentRow) []any {
 }
 
 func (a *App) getAgentUpdateCampaignProto(ctx context.Context, id int64) (*p2pstreamv1.AgentUpdateCampaign, error) {
+	return a.getAgentUpdateCampaign(ctx, id, false)
+}
+
+func (a *App) getAgentUpdateCampaign(ctx context.Context, id int64, summaryOnly bool) (*p2pstreamv1.AgentUpdateCampaign, error) {
 	var c db.AgentUpdateCampaign
 	err := a.DB.QueryRowContext(ctx, `SELECT id,name,state,generation,target_version,target_commit,manifest_sha256,release_sequence,security_epoch,minimum_updater_version,minimum_tunnel_protocol,maximum_tunnel_protocol,artifacts_json,max_unavailable,minimum_eligible_agents_per_route,canary_count,wave_size,healthy_dwell_millis,created_by_user_id,created_at,updated_at,completed_at FROM agent_update_campaigns WHERE id=?`, id).Scan(&c.ID, &c.Name, &c.State, &c.Generation, &c.TargetVersion, &c.TargetCommit, &c.ManifestSha256, &c.ReleaseSequence, &c.SecurityEpoch, &c.MinimumUpdaterVersion, &c.MinimumTunnelProtocol, &c.MaximumTunnelProtocol, &c.ArtifactsJson, &c.MaxUnavailable, &c.MinimumEligibleAgentsPerRoute, &c.CanaryCount, &c.WaveSize, &c.HealthyDwellMillis, &c.CreatedByUserID, &c.CreatedAt, &c.UpdatedAt, &c.CompletedAt)
 	if err != nil {
 		return nil, publicDBError(err)
 	}
-	campaigns, err := a.agentUpdateCampaignProtos(ctx, []db.AgentUpdateCampaign{c})
+	campaigns, err := a.agentUpdateCampaignProtos(ctx, []db.AgentUpdateCampaign{c}, summaryOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -1903,8 +2009,8 @@ func (a *App) getAgentUpdateCampaignProto(ctx context.Context, id int64) (*p2pst
 }
 
 // agentUpdateCampaignProtos converts campaign rows, preserving their order,
-// and loads every campaign's assignments with a single query.
-func (a *App) agentUpdateCampaignProtos(ctx context.Context, campaigns []db.AgentUpdateCampaign) ([]*p2pstreamv1.AgentUpdateCampaign, error) {
+// and loads either assignment rows or summary counts with a single query.
+func (a *App) agentUpdateCampaignProtos(ctx context.Context, campaigns []db.AgentUpdateCampaign, summaryOnly bool) ([]*p2pstreamv1.AgentUpdateCampaign, error) {
 	if len(campaigns) == 0 {
 		return nil, nil
 	}
@@ -1924,6 +2030,12 @@ func (a *App) agentUpdateCampaignProtos(ctx context.Context, campaigns []db.Agen
 			placeholders = append(placeholders, "?")
 			args = append(args, c.ID)
 		}
+	}
+	if summaryOnly {
+		if err := a.summarizeAgentUpdateCampaigns(ctx, byID, placeholders, args); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
 	rows, err := a.DB.QueryContext(ctx, `SELECT x.id,x.campaign_id,x.agent_id,x.state,x.desired_action,x.generation,x.cordoned,x.failure_code,x.failure_detail,x.attested_manifest_sha256,x.attested_binary_sha256,x.attested_activation_counter,x.activation_nonce_hash,x.authorization_action,x.authorization_server_version,x.command_sequence,x.authorization_nonce,x.authorization_sha256,x.authorization_payload,x.authorization_signature,x.authorization_issued_at,x.authorization_expires_at,x.root_action_counter,x.root_action_receipt_payload,x.root_action_receipt_signature,x.root_action_completed_at,x.root_result_kind,x.root_result_manifest_sha256,x.root_result_version,x.root_result_commit,x.root_result_release_sequence,x.root_result_security_epoch,x.root_result_os,x.root_result_arch,x.root_result_artifact_name,x.root_result_artifact_size,x.root_result_artifact_sha256,x.running_version,x.running_commit,x.observed_version,x.observed_commit,x.activated_at,x.fresh_tunnel_at,x.healthy_at,x.last_report_at,x.created_at,x.updated_at,a.public_id,a.name FROM agent_update_assignments x JOIN agents a ON a.id=x.agent_id WHERE x.campaign_id IN (`+strings.Join(placeholders, ",")+`) ORDER BY x.campaign_id,x.id`, args...)
 	if err != nil {
@@ -1945,6 +2057,46 @@ func (a *App) agentUpdateCampaignProtos(ctx context.Context, campaigns []db.Agen
 		return nil, publicDBError(err)
 	}
 	return result, nil
+}
+
+func (a *App) summarizeAgentUpdateCampaigns(ctx context.Context, campaigns map[int64]*p2pstreamv1.AgentUpdateCampaign, placeholders []string, args []any) error {
+	for _, campaign := range campaigns {
+		campaign.Summary = &p2pstreamv1.AgentUpdateCampaignSummary{}
+	}
+	rows, err := a.DB.QueryContext(ctx, `SELECT campaign_id, COUNT(*),
+		COUNT(CASE WHEN state='succeeded' THEN 1 END),
+		COUNT(CASE WHEN state IN ('staging','staged','cordoned','activating','awaiting_tunnel','healthy_dwell') THEN 1 END),
+		COUNT(CASE WHEN state IN ('failed','blocked') THEN 1 END),
+		COUNT(CASE WHEN state='cancelled' THEN 1 END),
+		COUNT(CASE WHEN cordoned=1 THEN 1 END),
+		COUNT(CASE WHEN cordoned=1 AND state='blocked' AND desired_action<>'rollback' THEN 1 END),
+		COUNT(CASE WHEN cordoned=0 AND (state IN ('blocked','cancelled') OR (state='failed' AND desired_action='none')) THEN 1 END),
+		COUNT(CASE WHEN state IN ('failed','blocked') AND NOT (cordoned=1 AND desired_action='rollback') THEN 1 END),
+		COUNT(CASE WHEN cordoned=1 AND desired_action='rollback' THEN 1 END),
+		COUNT(CASE WHEN state='staged' AND failure_code IN ('waiting_for_route_quorum','route_quorum_lost_during_drain') THEN 1 END)
+		FROM agent_update_assignments WHERE campaign_id IN (`+strings.Join(placeholders, ",")+`) GROUP BY campaign_id`, args...)
+	if err != nil {
+		return publicDBError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var summary p2pstreamv1.AgentUpdateCampaignSummary
+		if err := rows.Scan(&id, &summary.Total, &summary.Succeeded, &summary.InFlight, &summary.Failed,
+			&summary.Cancelled, &summary.Cordoned, &summary.Recoverable, &summary.Retryable, &summary.ResumeBlockers, &summary.RollbackPending, &summary.WaitingForQuorum); err != nil {
+			return publicDBError(err)
+		}
+		campaign := campaigns[id]
+		if campaign.State == p2pstreamv1.AgentUpdateCampaignState_AGENT_UPDATE_CAMPAIGN_STATE_CANCELLED ||
+			campaign.State == p2pstreamv1.AgentUpdateCampaignState_AGENT_UPDATE_CAMPAIGN_STATE_COMPLETED {
+			summary.Retryable = 0
+		}
+		campaign.Summary = &summary
+	}
+	if err := rows.Err(); err != nil {
+		return publicDBError(err)
+	}
+	return nil
 }
 
 func campaignTargetProto(c agentUpdateCampaignRow) *p2pstreamv1.AgentUpdateTarget {
@@ -1981,17 +2133,32 @@ func (a *App) tryAdvanceAgentUpdateAssignmentLocked(ctx context.Context, x agent
 		a.tryAuthorizeDrainedAgentUpdateAssignmentLocked(ctx, x, c)
 		return
 	}
-	if x.State != "staged" || len(a.agentUpdateRouteBlockers(x.AgentID, c.MinimumEligibleAgentsPerRoute)) > 0 {
+	if x.State != "staged" {
 		return
 	}
 	cohortSize, eligible, failed := agentUpdateCohortEligibleQuery(ctx, a.DB, x, c)
 	if failed {
 		now := time.Now().UTC()
-		_, _ = a.DB.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, x.CampaignID)
+		a.pauseAgentUpdateCampaignLocked(ctx, x.CampaignID, now)
 		return
 	}
 	if !eligible {
 		return
+	}
+	blockers := a.agentUpdateRouteBlockers(x.AgentID, c.MinimumEligibleAgentsPerRoute)
+	if len(blockers) != 0 {
+		detail := boundedString(strings.Join(blockers, ", "), agentUpdateMaxFailureDetail)
+		if x.FailureCode != "waiting_for_route_quorum" || x.FailureDetail != detail {
+			if _, err := a.DB.ExecContext(ctx, `UPDATE agent_update_assignments SET failure_code='waiting_for_route_quorum',failure_detail=? WHERE id=? AND generation=? AND state='staged'`, detail, x.ID, x.Generation); err != nil {
+				log.Warn().Err(err).Int64("assignment_id", x.ID).Msg("Failed to record managed-update route blockers")
+			}
+		}
+		return
+	}
+	if x.FailureCode == "waiting_for_route_quorum" || x.FailureCode == "route_quorum_lost_during_drain" {
+		if _, err := a.DB.ExecContext(ctx, `UPDATE agent_update_assignments SET failure_code='',failure_detail='' WHERE id=? AND generation=? AND state='staged'`, x.ID, x.Generation); err != nil {
+			log.Warn().Err(err).Int64("assignment_id", x.ID).Msg("Failed to clear managed-update route blockers")
+		}
 	}
 	var unavailable int64
 	if err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_update_assignments WHERE campaign_id=? AND (cordoned=1 OR state IN ('activating','awaiting_tunnel','healthy_dwell'))`, x.CampaignID).Scan(&unavailable); err != nil {
@@ -2097,13 +2264,9 @@ func (a *App) unwindAgentUpdateDrainForRouteQuorumLocked(ctx context.Context, x 
 	if n, _ := result.RowsAffected(); n != 1 {
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, x.CampaignID); err != nil {
+	if err := a.commitAgentUpdatePauseLocked(ctx, tx, x.CampaignID, now, x.AgentID); err != nil {
 		return
 	}
-	if tx.Commit() != nil {
-		return
-	}
-	a.clearAgentUpdateCordon(x.AgentID)
 	a.appendAgentUpdateEvent(ctx, x.CampaignID, x.ID, x.AgentID, "route_quorum_lost_during_drain", detail)
 }
 
@@ -2121,13 +2284,9 @@ func (a *App) failAgentUpdateDrainTimeoutLocked(ctx context.Context, x agentUpda
 	if n, _ := result.RowsAffected(); n != 1 {
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, x.CampaignID); err != nil {
+	if err := a.commitAgentUpdatePauseLocked(ctx, tx, x.CampaignID, now, x.AgentID); err != nil {
 		return
 	}
-	if err := tx.Commit(); err != nil {
-		return
-	}
-	a.clearAgentUpdateCordon(x.AgentID)
 	a.appendAgentUpdateEvent(ctx, x.CampaignID, x.ID, x.AgentID, "drain_timeout", "campaign paused; administrator retry required")
 }
 
@@ -2436,10 +2595,7 @@ func (a *App) reconcileAgentUpdateSuccessLocked(ctx context.Context, agentID int
 		if count, _ := result.RowsAffected(); count != 1 {
 			return
 		}
-		if _, updateErr := tx.ExecContext(ctx, `UPDATE agent_update_campaigns SET state='paused',generation=generation+1,updated_at=? WHERE id=? AND state='running'`, now, x.CampaignID); updateErr != nil {
-			return
-		}
-		if tx.Commit() != nil {
+		if err := a.commitAgentUpdatePauseLocked(ctx, tx, x.CampaignID, now); err != nil {
 			return
 		}
 		a.appendAgentUpdateEvent(ctx, x.CampaignID, x.ID, agentID, failureCode, "campaign paused; administrator rollback required")

@@ -10,7 +10,7 @@ import {
 export function retryableUpdateAssignments(campaign: AgentUpdateCampaign) {
   if (![CampaignState.RUNNING, CampaignState.PAUSED, CampaignState.CANCELLED].includes(campaign.state)) return [];
   return campaign.assignments.filter((assignment) => {
-    if (assignment.state === AssignmentState.BLOCKED && assignment.cordoned) return true;
+    if (assignment.state === AssignmentState.BLOCKED && assignment.cordoned) return assignment.desiredAction !== Action.ROLLBACK;
     if (campaign.state === CampaignState.CANCELLED || campaign.state === CampaignState.COMPLETED || assignment.cordoned) return false;
     return assignment.state === AssignmentState.BLOCKED || assignment.state === AssignmentState.CANCELLED ||
       (assignment.state === AssignmentState.FAILED && assignment.desiredAction === Action.NONE);
@@ -25,8 +25,18 @@ export function retryableStageAssignments(campaign: AgentUpdateCampaign) {
   return retryableUpdateAssignments(campaign).filter((assignment) => !assignment.cordoned);
 }
 
+export function recoverableUpdateCount(campaign: AgentUpdateCampaign): number {
+  return campaign.summary?.recoverable ?? recoverableUpdateAssignments(campaign).length;
+}
+
+export function retryableStageCount(campaign: AgentUpdateCampaign): number {
+  return campaign.summary?.retryable ?? retryableStageAssignments(campaign).length;
+}
+
 export function canResumeUpdateCampaign(campaign: AgentUpdateCampaign): boolean {
-  return campaign.state === CampaignState.PAUSED && !campaign.assignments.some((assignment) =>
+  if (campaign.state !== CampaignState.PAUSED) return false;
+  if (campaign.summary) return campaign.summary.resumeBlockers === 0;
+  return !campaign.assignments.some((assignment) =>
     [AssignmentState.FAILED, AssignmentState.BLOCKED].includes(assignment.state) &&
     !(assignment.cordoned && assignment.desiredAction === Action.ROLLBACK),
   );
@@ -42,18 +52,18 @@ export function agentUpdatePreviewBlockerLabel(blocker: string, minimumUpdaterVe
 
 export function updateRecoveryMessage(campaign: AgentUpdateCampaign): string {
   const reserved = campaign.assignments.filter((assignment) => assignment.cordoned);
-  if (reserved.some((assignment) => assignment.state === AssignmentState.BLOCKED)) {
+  if (recoverableUpdateCount(campaign)) {
     return "Recovery is required before these hosts can join another rollout. Recover agents requests rollback; the updater must finish and establish a fresh agent connection.";
   }
-  if (reserved.some((assignment) => assignment.desiredAction === Action.ROLLBACK)) {
+  if (campaign.summary?.rollbackPending ?? reserved.some((assignment) => assignment.desiredAction === Action.ROLLBACK)) {
     if (campaign.state === CampaignState.PAUSED) {
-      return retryableStageAssignments(campaign).length
+      return retryableStageCount(campaign)
         ? "Rollback recovery is queued. Cancel this campaign to recover the reserved hosts, or retry the other failed assignments before resuming the rollout."
         : "Rollback recovery is queued. Resume or cancel this campaign to let the updater complete recovery.";
     }
     return "Waiting for the updater to complete rollback and reconnect. Hosts remain reserved until recovery is verified.";
   }
-  if (reserved.length && campaign.state === CampaignState.CANCELLED) {
+  if ((campaign.summary?.cordoned ?? reserved.length) && campaign.state === CampaignState.CANCELLED) {
     return "Waiting for recovery evidence and a fresh agent connection before releasing these hosts for another rollout.";
   }
   return "";
@@ -66,10 +76,10 @@ export function agentIsAlreadyOnUpdateTarget(agent: AgentUpdateOverviewAgent, ta
 export function agentRolloutStatus(agent: AgentUpdateOverviewAgent, campaigns: AgentUpdateCampaign[], target?: Pick<AgentUpdateTarget, "version" | "commit"> | null): string {
   if (!agent.updaterEnrolled) return "Updater not enrolled";
   if (agent.activeAssignmentId) {
-    const campaign = campaigns.find((item) => item.assignments.some((assignment) => assignment.id === agent.activeAssignmentId));
+    const campaign = campaigns.find((item) => item.id === agent.activeCampaignId || item.assignments.some((assignment) => assignment.id === agent.activeAssignmentId));
     const assignment = campaign?.assignments.find((item) => item.id === agent.activeAssignmentId);
     if (assignment?.desiredAction === Action.ROLLBACK) return "Rollback recovery pending — see the existing campaign";
-    if (assignment?.cordoned && (assignment.state === AssignmentState.BLOCKED || campaign?.state === CampaignState.CANCELLED)) {
+    if ((assignment?.cordoned ?? agent.cordoned) && ((assignment?.state ?? agent.assignmentState) === AssignmentState.BLOCKED || campaign?.state === CampaignState.CANCELLED)) {
       return "Recovery required — see the existing campaign";
     }
     return campaign ? `Assigned to ${campaign.name}` : "Already assigned to another update";

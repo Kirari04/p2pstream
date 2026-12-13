@@ -84,6 +84,7 @@ Forward-auth response bodies and headers are size-limited. Redirects are not fol
 | --- | --- |
 | Name | Unique management name. |
 | Forward-auth URL | Absolute HTTP(S) URL without embedded credentials or a fragment. HTTPS is recommended. |
+| [Destination policy](../operations/security-hardening.md#destination-and-hostname-trust) | Unrestricted by default. Choose public addresses only or specify allowed IPs and CIDRs for the auth service. |
 | Timeout | `100` through `30000` milliseconds; default `5000`. |
 | Skip TLS verification | Disables certificate-chain, hostname, and expiry checks for the auth endpoint. A network attacker can read browser credentials and forge successful authentication responses. Keep it off in production and install a trusted certificate. |
 | Subject, user, email, groups headers | Header names read from a successful auth response. Groups are comma-separated. |

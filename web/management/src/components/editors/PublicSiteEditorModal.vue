@@ -735,7 +735,6 @@ defineExpose({ openCreate, openEdit, close });
                   size="small"
                   :options="hostnameBehaviorOptions" /></label
               ><NButton
-                type="error"
                 secondary
                 size="small"
                 attr-type="button"
@@ -853,7 +852,6 @@ defineExpose({ openCreate, openEdit, close });
                     size="small"
                     placeholder="secure.example.com" /></label></template
               ><NButton
-                type="error"
                 secondary
                 size="small"
                 attr-type="button"
@@ -1101,7 +1099,6 @@ defineExpose({ openCreate, openEdit, close });
                   ><template #icon
                     ><CopyIcon class="icon-sm" /></template></NButton
                 ><NButton
-                  type="error"
                   secondary
                   size="small"
                   attr-type="button"

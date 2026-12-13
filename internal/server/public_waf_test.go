@@ -122,6 +122,7 @@ func TestPublicWafCaptchaPageUsesConfiguredTemplate(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/private", nil)
 	decision := testWafCaptchaPageDecision(publicWafCaptchaProviderTurnstile)
 	decision.Rule.CaptchaPageTemplateBody = `<!doctype html><title>{{ .page_title }}</title><main data-rule="{{ .rule_name }}">{{ .host }} {{ .captcha_element_html }}</main>`
+	decision.Rule.captchaPage, _ = compileWafPage(decision.Rule.CaptchaPageTemplateBody)
 	resp := httptest.NewRecorder()
 
 	writeCaptchaChallenge(resp, req, decision)
@@ -231,6 +232,7 @@ func TestPublicWafWaitingRoomPageKeepsRefreshInterval(t *testing.T) {
 func TestPublicWafWaitingRoomPageUsesConfiguredTemplate(t *testing.T) {
 	rule := testWafRule(12, publicWafActionWaitingRoom)
 	rule.WaitingRoomPageTemplateBody = `<!doctype html><main>{{ .host }} #{{ .queue_position }} retry={{ .retry_after_seconds }} status={{ .status_url }}</main>`
+	rule.waitingRoomPage, _ = compileWafPage(rule.WaitingRoomPageTemplateBody)
 	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/private", nil)
 	resp := httptest.NewRecorder()
 
@@ -272,7 +274,7 @@ func TestPublicWafCaptchaVerificationProviders(t *testing.T) {
 				}
 				received = r.Form
 				if r.Form.Get("secret") == "secret" && r.Form.Get("response") == "token" && r.Form.Get("remoteip") == "203.0.113.7" {
-					_, _ = w.Write([]byte(`{"success":true}`))
+					_, _ = w.Write([]byte(`{"success":true,"hostname":"example.com"}`))
 					return
 				}
 				_, _ = w.Write([]byte(`{"success":false}`))
@@ -287,13 +289,13 @@ func TestPublicWafCaptchaVerificationProviders(t *testing.T) {
 
 			waf := newPublicWAF()
 			provider := publicWafCaptchaProviderConfig{ProviderType: providerType, SecretKey: "secret"}
-			if err := waf.verifyCaptcha(provider, "token", "203.0.113.7"); err != nil {
+			if err := waf.verifyCaptcha(provider, "token", "203.0.113.7", "example.com"); err != nil {
 				t.Fatalf("verify captcha: %v", err)
 			}
 			if received.Get("secret") != "secret" || received.Get("response") != "token" || received.Get("remoteip") != "203.0.113.7" {
 				t.Fatalf("verification form = %v", received)
 			}
-			if err := waf.verifyCaptcha(provider, "bad-token", "203.0.113.7"); err == nil {
+			if err := waf.verifyCaptcha(provider, "bad-token", "203.0.113.7", "example.com"); err == nil {
 				t.Fatal("expected failed captcha verification")
 			}
 		})
@@ -303,7 +305,7 @@ func TestPublicWafCaptchaVerificationProviders(t *testing.T) {
 func TestPublicWafCaptchaVerificationTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(50 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"success":true}`))
+		_, _ = w.Write([]byte(`{"success":true,"hostname":"example.com"}`))
 	}))
 	defer server.Close()
 
@@ -315,7 +317,7 @@ func TestPublicWafCaptchaVerificationTimeout(t *testing.T) {
 
 	waf := newPublicWAF()
 	waf.captchaHTTPClient = &http.Client{Timeout: 5 * time.Millisecond}
-	err := waf.verifyCaptcha(publicWafCaptchaProviderConfig{ProviderType: publicWafCaptchaProviderTurnstile, SecretKey: "secret"}, "token", "203.0.113.7")
+	err := waf.verifyCaptcha(publicWafCaptchaProviderConfig{ProviderType: publicWafCaptchaProviderTurnstile, SecretKey: "secret"}, "token", "203.0.113.7", "example.com")
 	if err == nil {
 		t.Fatal("expected timeout error")
 	}
@@ -601,7 +603,7 @@ func TestPublicWafCaptchaVerifySuccessSetsCookieAndRedirects(t *testing.T) {
 			t.Errorf("parse form: %v", err)
 		}
 		if r.Form.Get("response") == "token" {
-			_, _ = w.Write([]byte(`{"success":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"hostname":"example.com"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"success":false}`))
@@ -636,7 +638,7 @@ func TestPublicWafCaptchaVerifySanitizesUnsafeReturnRedirect(t *testing.T) {
 			t.Errorf("parse form: %v", err)
 		}
 		if r.Form.Get("response") == "token" {
-			_, _ = w.Write([]byte(`{"success":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"hostname":"example.com"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"success":false}`))
@@ -661,7 +663,7 @@ func TestPublicWafCaptchaVerifySuccessSetsSecureCookieForHTTPSListener(t *testin
 			t.Errorf("parse form: %v", err)
 		}
 		if r.Form.Get("response") == "token" {
-			_, _ = w.Write([]byte(`{"success":true}`))
+			_, _ = w.Write([]byte(`{"success":true,"hostname":"example.com"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"success":false}`))
@@ -719,6 +721,7 @@ func TestPublicWafWaitingRoomStatusSanitizesUnsafeReturnRedirect(t *testing.T) {
 	app.PublicWAF.reconcile(snap)
 
 	req := httptest.NewRequest(http.MethodGet, "http://example.com"+publicWafWaitingRoomStatusPath+"?rule_id=1&return_to=%2F%2Fevil.example%2Fprivate", nil)
+	app.PublicWAF.runtimeLocked(rule).waitingRoom.admitted["session"] = time.Now().Add(time.Minute)
 	req.AddCookie(app.PublicWAF.signedRuleCookie(rule, snap.Listeners[1], req, publicWafAdmissionCookieKind, "session", time.Minute, time.Now()))
 	resp := httptest.NewRecorder()
 

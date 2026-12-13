@@ -1096,7 +1096,7 @@ func TestCheckPublicForwardAuthPreservesEscapedOriginalURL(t *testing.T) {
 				context.Background(),
 				provider,
 				publicListenerConfig{Protocol: publicListenerProtocolHTTP, Port: 80},
-				incoming,
+				incoming, nil,
 			); err != nil {
 				t.Fatalf("check forward auth: %v", err)
 			}

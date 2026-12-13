@@ -946,7 +946,7 @@ FROM sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = ?
   AND s.revoked_at IS NULL
-  AND s.expires_at > CURRENT_TIMESTAMP
+  AND julianday(s.expires_at) > julianday('now')
   AND u.disabled_at IS NULL;
 
 -- name: TouchSession :exec
@@ -967,7 +967,7 @@ WHERE user_id = ? AND revoked_at IS NULL;
 
 -- name: CreateManagementAccessToken :one
 INSERT INTO management_access_tokens (name, token_hash, role, enabled, expires_at)
-VALUES (?, ?, 'admin', ?, ?)
+VALUES (sqlc.arg(name), sqlc.arg(token_hash), CASE WHEN CAST(sqlc.arg(read_only) AS INTEGER) = 1 THEN 'viewer' ELSE 'admin' END, sqlc.arg(enabled), sqlc.narg(expires_at))
 RETURNING id, name, token_hash, role, enabled, expires_at, last_used_at, created_at, updated_at;
 
 -- name: ListManagementAccessTokens :many
@@ -980,7 +980,7 @@ SELECT id, name, token_hash, role, enabled, expires_at, last_used_at, created_at
 FROM management_access_tokens
 WHERE token_hash = ?
   AND enabled = 1
-  AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP);
+  AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'));
 
 -- name: TouchManagementAccessToken :exec
 UPDATE management_access_tokens
@@ -988,54 +988,57 @@ SET last_used_at = CURRENT_TIMESTAMP
 WHERE id = ?
   AND (last_used_at IS NULL OR last_used_at < datetime('now', '-30 seconds'));
 
+-- name: SetManagementAccessTokenEnabled :execrows
+UPDATE management_access_tokens SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;
+
 -- name: DeleteManagementAccessToken :exec
 DELETE FROM management_access_tokens
 WHERE id = ?;
 
--- name: ListEnvironments :many
-SELECT id, name, management_url, transport, agent_id, access_token,
+-- name: ListEnvironmentsSecrets :many
+SELECT id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
        trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
        last_observed_certificate_pem, last_observed_certificate_sha256,
        response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 FROM environments
 ORDER BY name ASC, id ASC;
 
--- name: GetEnvironment :one
-SELECT id, name, management_url, transport, agent_id, access_token,
+-- name: GetEnvironmentSecrets :one
+SELECT id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
        trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
        last_observed_certificate_pem, last_observed_certificate_sha256,
        response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at
 FROM environments
 WHERE id = ?;
 
--- name: CreateEnvironment :one
+-- name: CreateEnvironmentSecrets :one
 INSERT INTO environments (
     name, management_url, transport, agent_id, access_token, response_header_timeout_millis, enabled
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?
+    sqlc.arg(name), sqlc.arg(management_url), sqlc.arg(transport), sqlc.arg(agent_id), secret_seal('environments.access_token', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='environments'),0)+1, CAST(sqlc.arg(access_token) AS TEXT)), sqlc.arg(response_header_timeout_millis), sqlc.arg(enabled)
 )
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
 
--- name: UpdateEnvironment :one
+-- name: UpdateEnvironmentSecrets :one
 UPDATE environments
-SET name = ?,
-    management_url = ?,
-    transport = ?,
-    agent_id = ?,
-    access_token = ?,
-    response_header_timeout_millis = ?,
-    enabled = ?,
+SET name = sqlc.arg(name),
+    management_url = sqlc.arg(management_url),
+    transport = sqlc.arg(transport),
+    agent_id = sqlc.arg(agent_id),
+    access_token = secret_seal('environments.access_token',id,CAST(sqlc.arg(access_token) AS TEXT)),
+    response_header_timeout_millis = sqlc.arg(response_header_timeout_millis),
+    enabled = sqlc.arg(enabled),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+WHERE id = sqlc.arg(id)
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
 
--- name: ClearEnvironmentTrust :one
+-- name: ClearEnvironmentTrustSecrets :one
 UPDATE environments
 SET trusted_certificate_pem = '',
     trusted_certificate_sha256 = '',
@@ -1046,7 +1049,7 @@ SET trusted_certificate_pem = '',
     last_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
@@ -1055,7 +1058,7 @@ RETURNING id, name, management_url, transport, agent_id, access_token,
 DELETE FROM environments
 WHERE id = ?;
 
--- name: UpdateEnvironmentObservedCertificate :one
+-- name: UpdateEnvironmentObservedCertificateSecrets :one
 UPDATE environments
 SET last_observed_certificate_pem = ?,
     last_observed_certificate_sha256 = ?,
@@ -1063,32 +1066,32 @@ SET last_observed_certificate_pem = ?,
     last_error = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
 
--- name: TrustEnvironmentCertificate :one
+-- name: TrustEnvironmentCertificateSecrets :one
 UPDATE environments
-SET trusted_certificate_pem = last_observed_certificate_pem,
-    trusted_certificate_sha256 = last_observed_certificate_sha256,
+SET trusted_certificate_pem = ?,
+    trusted_certificate_sha256 = ?,
     trusted_certificate_subject = ?,
     trusted_certificate_not_after = ?,
     last_error = '',
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+WHERE id = ? AND last_observed_certificate_sha256 = ? AND management_url = ?
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
 
--- name: UpdateEnvironmentCheckResult :one
+-- name: UpdateEnvironmentCheckResultSecrets :one
 UPDATE environments
 SET last_checked_at = CURRENT_TIMESTAMP,
     last_error = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, management_url, transport, agent_id, access_token,
+RETURNING id, name, management_url, transport, agent_id, CAST(secret_open('environments.access_token',id,access_token) AS TEXT) AS access_token,
           trusted_certificate_pem, trusted_certificate_sha256, trusted_certificate_subject, trusted_certificate_not_after,
           last_observed_certificate_pem, last_observed_certificate_sha256,
           response_header_timeout_millis, enabled, last_checked_at, last_error, created_at, updated_at;
@@ -1138,41 +1141,41 @@ RETURNING id, name, kind, description, content_type, body, created_at, updated_a
 DELETE FROM public_response_templates
 WHERE id = ?;
 
--- name: ListPublicRouteTargets :many
+-- name: ListPublicRouteTargetsSecrets :many
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 ORDER BY route_id ASC, priority_group ASC, position ASC, id ASC;
 
--- name: ListPublicRouteTargetsByRoute :many
+-- name: ListPublicRouteTargetsByRouteSecrets :many
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE route_id = ?
 ORDER BY priority_group ASC, position ASC, id ASC;
 
--- name: GetPublicRouteTarget :one
+-- name: GetPublicRouteTargetSecrets :one
 SELECT id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
        agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-       upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+       upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
        health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
        health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
        health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at
+       static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json
 FROM public_route_targets
 WHERE id = ?;
 
--- name: CreatePublicRouteTarget :one
+-- name: CreatePublicRouteTargetSecrets :one
 INSERT INTO public_route_targets (
     route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
     agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
@@ -1180,58 +1183,58 @@ INSERT INTO public_route_targets (
     health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
     health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
     health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-    static_response_body, static_response_body_mode, static_response_template_id
+    static_response_body, static_response_body_mode, static_response_template_id, destination_policy_json
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    sqlc.arg(route_id), sqlc.arg(name), sqlc.arg(position), sqlc.arg(priority_group), sqlc.arg(weight), sqlc.arg(enabled), sqlc.arg(target_type), sqlc.arg(url), sqlc.arg(transport), sqlc.arg(agent_selector_json), sqlc.arg(agent_load_balancing), sqlc.arg(tls_skip_verify), sqlc.arg(upstream_basic_auth_enabled), sqlc.arg(upstream_basic_auth_username), secret_seal('public_route_targets.upstream_basic_auth_password', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_route_targets'),0)+1, CAST(sqlc.arg(upstream_basic_auth_password) AS TEXT)), sqlc.arg(upstream_response_header_timeout_millis), sqlc.arg(health_check_enabled), sqlc.arg(health_check_method), sqlc.arg(health_check_path), sqlc.arg(health_check_interval_millis), sqlc.arg(health_check_timeout_millis), sqlc.arg(health_check_healthy_threshold), sqlc.arg(health_check_unhealthy_threshold), sqlc.arg(health_check_expected_status_min), sqlc.arg(health_check_expected_status_max), sqlc.arg(static_status_code), sqlc.arg(static_response_body), sqlc.arg(static_response_body_mode), sqlc.arg(static_response_template_id), sqlc.arg(destination_policy_json)
 )
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
           agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-          upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+          upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at;
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json;
 
--- name: UpdatePublicRouteTarget :one
+-- name: UpdatePublicRouteTargetSecrets :one
 UPDATE public_route_targets
-SET route_id = ?,
-    name = ?,
-    position = ?,
-    priority_group = ?,
-    weight = ?,
-    enabled = ?,
-    target_type = ?,
-    url = ?,
-    transport = ?,
-    agent_selector_json = ?,
-    agent_load_balancing = ?,
-    tls_skip_verify = ?,
-    upstream_basic_auth_enabled = ?,
-    upstream_basic_auth_username = ?,
-    upstream_basic_auth_password = ?,
-    upstream_response_header_timeout_millis = ?,
-    health_check_enabled = ?,
-    health_check_method = ?,
-    health_check_path = ?,
-    health_check_interval_millis = ?,
-    health_check_timeout_millis = ?,
-    health_check_healthy_threshold = ?,
-    health_check_unhealthy_threshold = ?,
-    health_check_expected_status_min = ?,
-    health_check_expected_status_max = ?,
-    static_status_code = ?,
-    static_response_body = ?,
-    static_response_body_mode = ?,
-    static_response_template_id = ?,
+SET route_id = sqlc.arg(route_id),
+    name = sqlc.arg(name),
+    position = sqlc.arg(position),
+    priority_group = sqlc.arg(priority_group),
+    weight = sqlc.arg(weight),
+    enabled = sqlc.arg(enabled),
+    target_type = sqlc.arg(target_type),
+    url = sqlc.arg(url),
+    transport = sqlc.arg(transport),
+    agent_selector_json = sqlc.arg(agent_selector_json),
+    agent_load_balancing = sqlc.arg(agent_load_balancing),
+    tls_skip_verify = sqlc.arg(tls_skip_verify),
+    upstream_basic_auth_enabled = sqlc.arg(upstream_basic_auth_enabled),
+    upstream_basic_auth_username = sqlc.arg(upstream_basic_auth_username),
+    upstream_basic_auth_password = secret_seal('public_route_targets.upstream_basic_auth_password',id,CAST(sqlc.arg(upstream_basic_auth_password) AS TEXT)),
+    upstream_response_header_timeout_millis = sqlc.arg(upstream_response_header_timeout_millis),
+    health_check_enabled = sqlc.arg(health_check_enabled),
+    health_check_method = sqlc.arg(health_check_method),
+    health_check_path = sqlc.arg(health_check_path),
+    health_check_interval_millis = sqlc.arg(health_check_interval_millis),
+    health_check_timeout_millis = sqlc.arg(health_check_timeout_millis),
+    health_check_healthy_threshold = sqlc.arg(health_check_healthy_threshold),
+    health_check_unhealthy_threshold = sqlc.arg(health_check_unhealthy_threshold),
+    health_check_expected_status_min = sqlc.arg(health_check_expected_status_min),
+    health_check_expected_status_max = sqlc.arg(health_check_expected_status_max),
+    static_status_code = sqlc.arg(static_status_code),
+    static_response_body = sqlc.arg(static_response_body),
+    static_response_body_mode = sqlc.arg(static_response_body_mode),
+    static_response_template_id = sqlc.arg(static_response_template_id), destination_policy_json = sqlc.arg(destination_policy_json),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
+WHERE id = sqlc.arg(id)
 RETURNING id, route_id, name, position, priority_group, weight, enabled, target_type, url, transport,
           agent_selector_json, agent_load_balancing, tls_skip_verify, upstream_basic_auth_enabled,
-          upstream_basic_auth_username, upstream_basic_auth_password, upstream_response_header_timeout_millis,
+          upstream_basic_auth_username, CAST(secret_open('public_route_targets.upstream_basic_auth_password',id,upstream_basic_auth_password) AS TEXT) AS upstream_basic_auth_password, upstream_response_header_timeout_millis,
           health_check_enabled, health_check_method, health_check_path, health_check_interval_millis,
           health_check_timeout_millis, health_check_healthy_threshold, health_check_unhealthy_threshold,
           health_check_expected_status_min, health_check_expected_status_max, static_status_code,
-          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at;
+          static_response_body, static_response_body_mode, static_response_template_id, created_at, updated_at, destination_policy_json;
 
 -- name: DeletePublicRouteTarget :exec
 DELETE FROM public_route_targets
@@ -1241,21 +1244,21 @@ WHERE id = ?;
 DELETE FROM public_route_targets
 WHERE route_id = ?;
 
--- name: ListPublicRouteTargetUpstreamHeaders :many
-SELECT id, target_id, position, name, value, sensitive, created_at, updated_at
+-- name: ListPublicRouteTargetUpstreamHeadersSecrets :many
+SELECT id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at
 FROM public_route_target_upstream_headers
 ORDER BY target_id ASC, position ASC, id ASC;
 
--- name: ListPublicRouteTargetUpstreamHeadersByTarget :many
-SELECT id, target_id, position, name, value, sensitive, created_at, updated_at
+-- name: ListPublicRouteTargetUpstreamHeadersByTargetSecrets :many
+SELECT id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at
 FROM public_route_target_upstream_headers
 WHERE target_id = ?
 ORDER BY position ASC, id ASC;
 
--- name: CreatePublicRouteTargetUpstreamHeader :one
+-- name: CreatePublicRouteTargetUpstreamHeaderSecrets :one
 INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive)
-VALUES (?, ?, ?, ?, ?)
-RETURNING id, target_id, position, name, value, sensitive, created_at, updated_at;
+VALUES (sqlc.arg(target_id), sqlc.arg(position), sqlc.arg(name), secret_seal('public_route_target_upstream_headers.value', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_route_target_upstream_headers'),0)+1, CAST(sqlc.arg(value) AS TEXT)), sqlc.arg(sensitive))
+RETURNING id, target_id, position, name, CAST(secret_open('public_route_target_upstream_headers.value',id,value) AS TEXT) AS value, sensitive, created_at, updated_at;
 
 -- name: DeletePublicRouteTargetUpstreamHeaders :exec
 DELETE FROM public_route_target_upstream_headers
@@ -1465,18 +1468,18 @@ INSERT INTO public_access_providers (
     subject_header, user_header, email_header, groups_header, forwarded_headers_json,
     local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id,
     local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name,
-    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+    local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis;
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json;
 
 -- name: ListPublicAccessProviders :many
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 ORDER BY name ASC, id ASC;
 
 -- name: GetPublicAccessProvider :one
-SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis
+SELECT id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json
 FROM public_access_providers
 WHERE id = ?;
 
@@ -1486,9 +1489,9 @@ SET name = ?, provider_type = ?, enabled = ?, forward_auth_url = ?, timeout_mill
     subject_header = ?, user_header = ?, email_header = ?, groups_header = ?, forwarded_headers_json = ?,
     local_auth_mode = ?, local_auth_session_duration_millis = ?, local_auth_realm = ?, local_auth_login_template_id = ?,
     local_auth_allowed_hosts_json = ?, local_auth_cookie_same_site = ?, local_auth_cookie_domain = ?, local_auth_cookie_secure = ?, local_auth_cookie_name = ?,
-    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, updated_at = CURRENT_TIMESTAMP
+    local_auth_login_username_max_failures = ?, local_auth_login_client_max_failures = ?, local_auth_login_window_millis = ?, local_auth_login_block_millis = ?, destination_policy_json = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ?
-RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis;
+RETURNING id, name, provider_type, enabled, forward_auth_url, timeout_millis, tls_skip_verify, subject_header, user_header, email_header, groups_header, forwarded_headers_json, created_at, updated_at, local_auth_mode, local_auth_session_duration_millis, local_auth_realm, local_auth_login_template_id, local_auth_allowed_hosts_json, local_auth_cookie_same_site, local_auth_cookie_domain, local_auth_cookie_secure, local_auth_cookie_name, local_auth_login_username_max_failures, local_auth_login_client_max_failures, local_auth_login_window_millis, local_auth_login_block_millis, destination_policy_json;
 
 -- name: AssignDefaultLocalAccessLoginTemplate :execrows
 UPDATE public_access_providers
@@ -1550,7 +1553,7 @@ JOIN public_access_providers p ON p.id = s.provider_id
 WHERE s.provider_id = ?
   AND s.token_hash = ?
   AND s.revoked_at IS NULL
-  AND s.expires_at > CURRENT_TIMESTAMP
+  AND julianday(s.expires_at) > julianday('now')
   AND u.enabled = 1
   AND p.enabled = 1
   AND p.provider_type = 'local';
@@ -1578,7 +1581,7 @@ WHERE provider_id = ? AND revoked_at IS NULL;
 
 -- name: DeleteStalePublicAccessSessions :execrows
 DELETE FROM public_access_sessions
-WHERE revoked_at IS NOT NULL OR expires_at <= CURRENT_TIMESTAMP;
+WHERE revoked_at IS NOT NULL OR julianday(expires_at) <= julianday('now');
 
 -- name: CreatePublicAccessPolicy :one
 INSERT INTO public_access_policies (name, provider_id, enabled, required_groups_json, group_match)
@@ -1605,26 +1608,26 @@ RETURNING id, name, provider_id, enabled, required_groups_json, group_match, cre
 DELETE FROM public_access_policies
 WHERE id = ?;
 
--- name: CreatePublicTlsDnsCredential :one
+-- name: CreatePublicTlsDnsCredentialSecrets :one
 INSERT INTO public_tls_dns_credentials (name, provider, cloudflare_zone_id, api_token, enabled)
-VALUES (?, ?, ?, ?, ?)
-RETURNING id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at;
+VALUES (sqlc.arg(name), sqlc.arg(provider), sqlc.arg(cloudflare_zone_id), secret_seal('public_tls_dns_credentials.api_token', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_tls_dns_credentials'),0)+1, CAST(sqlc.arg(api_token) AS TEXT)), sqlc.arg(enabled))
+RETURNING id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at;
 
--- name: ListPublicTlsDnsCredentials :many
-SELECT id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+-- name: ListPublicTlsDnsCredentialsSecrets :many
+SELECT id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 FROM public_tls_dns_credentials
 ORDER BY name ASC, id ASC;
 
--- name: GetPublicTlsDnsCredential :one
-SELECT id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at
+-- name: GetPublicTlsDnsCredentialSecrets :one
+SELECT id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at
 FROM public_tls_dns_credentials
 WHERE id = ?;
 
--- name: UpdatePublicTlsDnsCredential :one
+-- name: UpdatePublicTlsDnsCredentialSecrets :one
 UPDATE public_tls_dns_credentials
-SET name = ?, provider = ?, cloudflare_zone_id = ?, api_token = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, provider, cloudflare_zone_id, api_token, enabled, created_at, updated_at;
+SET name = sqlc.arg(name), provider = sqlc.arg(provider), cloudflare_zone_id = sqlc.arg(cloudflare_zone_id), api_token = secret_seal('public_tls_dns_credentials.api_token',id,CAST(sqlc.arg(api_token) AS TEXT)), enabled = sqlc.arg(enabled), updated_at = CURRENT_TIMESTAMP
+WHERE id = sqlc.arg(id)
+RETURNING id, name, provider, cloudflare_zone_id, CAST(secret_open('public_tls_dns_credentials.api_token',id,api_token) AS TEXT) AS api_token, enabled, created_at, updated_at;
 
 -- name: DeletePublicTlsDnsCredential :exec
 DELETE FROM public_tls_dns_credentials
@@ -1830,17 +1833,17 @@ RETURNING id, name, priority, enabled, budget_scope, upload_bytes_per_second, do
 DELETE FROM public_traffic_shaper_rules
 WHERE id = ?;
 
--- name: ListPublicWafCaptchaProviders :many
-SELECT id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+-- name: ListPublicWafCaptchaProvidersSecrets :many
+SELECT id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 FROM public_waf_captcha_providers
 ORDER BY name ASC, id ASC;
 
--- name: GetPublicWafCaptchaProvider :one
-SELECT id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at
+-- name: GetPublicWafCaptchaProviderSecrets :one
+SELECT id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at
 FROM public_waf_captcha_providers
 WHERE id = ?;
 
--- name: CreatePublicWafCaptchaProvider :one
+-- name: CreatePublicWafCaptchaProviderSecrets :one
 INSERT INTO public_waf_captcha_providers (
     name,
     provider_type,
@@ -1848,20 +1851,20 @@ INSERT INTO public_waf_captcha_providers (
     secret_key,
     enabled
 ) VALUES (
-    ?, ?, ?, ?, ?
+    sqlc.arg(name), sqlc.arg(provider_type), sqlc.arg(site_key), secret_seal('public_waf_captcha_providers.secret_key', COALESCE((SELECT seq FROM sqlite_sequence WHERE name='public_waf_captcha_providers'),0)+1, CAST(sqlc.arg(secret_key) AS TEXT)), sqlc.arg(enabled)
 )
-RETURNING id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at;
+RETURNING id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at;
 
--- name: UpdatePublicWafCaptchaProvider :one
+-- name: UpdatePublicWafCaptchaProviderSecrets :one
 UPDATE public_waf_captcha_providers
-SET name = ?,
-    provider_type = ?,
-    site_key = ?,
-    secret_key = ?,
-    enabled = ?,
+SET name = sqlc.arg(name),
+    provider_type = sqlc.arg(provider_type),
+    site_key = sqlc.arg(site_key),
+    secret_key = secret_seal('public_waf_captcha_providers.secret_key',id,CAST(sqlc.arg(secret_key) AS TEXT)),
+    enabled = sqlc.arg(enabled),
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
-RETURNING id, name, provider_type, site_key, secret_key, enabled, created_at, updated_at;
+WHERE id = sqlc.arg(id)
+RETURNING id, name, provider_type, site_key, CAST(secret_open('public_waf_captcha_providers.secret_key',id,secret_key) AS TEXT) AS secret_key, enabled, created_at, updated_at;
 
 -- name: DeletePublicWafCaptchaProvider :exec
 DELETE FROM public_waf_captcha_providers
@@ -2000,52 +2003,52 @@ RETURNING id, name, priority, enabled, action, activation_mode, match_json, key_
 DELETE FROM public_waf_rules
 WHERE id = ?;
 
--- name: GetPublicWafSettings :one
-SELECT id, cookie_signing_secret, created_at, updated_at
+-- name: GetPublicWafSettingsSecrets :one
+SELECT id, CAST(secret_open('public_waf_settings.cookie_signing_secret',id,cookie_signing_secret) AS TEXT) AS cookie_signing_secret, created_at, updated_at
 FROM public_waf_settings
 WHERE id = 1;
 
--- name: UpsertPublicWafSettings :one
+-- name: UpsertPublicWafSettingsSecrets :one
 INSERT INTO public_waf_settings (id, cookie_signing_secret)
-VALUES (1, ?)
+VALUES (1, secret_seal('public_waf_settings.cookie_signing_secret', 1, CAST(sqlc.arg(cookie_signing_secret) AS TEXT)))
 ON CONFLICT(id) DO UPDATE SET
     cookie_signing_secret = public_waf_settings.cookie_signing_secret,
     updated_at = public_waf_settings.updated_at
-RETURNING id, cookie_signing_secret, created_at, updated_at;
+RETURNING id, CAST(secret_open('public_waf_settings.cookie_signing_secret',id,cookie_signing_secret) AS TEXT) AS cookie_signing_secret, created_at, updated_at;
 
--- name: GetPublicGeoIpSettings :one
-SELECT id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+-- name: GetPublicGeoIpSettingsSecrets :one
+SELECT id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
        last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at
 FROM public_geo_ip_settings
 WHERE id = 1;
 
--- name: UpsertPublicGeoIpSettingsDefaults :one
+-- name: UpsertPublicGeoIpSettingsDefaultsSecrets :one
 INSERT INTO public_geo_ip_settings (id)
 VALUES (1)
 ON CONFLICT(id) DO UPDATE SET updated_at = public_geo_ip_settings.updated_at
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at;
 
--- name: UpdatePublicGeoIpSettings :one
+-- name: UpdatePublicGeoIpSettingsSecrets :one
 UPDATE public_geo_ip_settings
-SET enabled = ?,
-    maxmind_account_id = ?,
-    maxmind_license_key = ?,
+SET enabled = sqlc.arg(enabled),
+    maxmind_account_id = sqlc.arg(maxmind_account_id),
+    maxmind_license_key = secret_seal('public_geo_ip_settings.maxmind_license_key',id,CAST(sqlc.arg(maxmind_license_key) AS TEXT)),
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at;
 
--- name: SetPublicGeoIpUpdateAttempt :one
+-- name: SetPublicGeoIpUpdateAttemptSecrets :one
 UPDATE public_geo_ip_settings
 SET last_update_attempt_at = ?,
     last_update_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at;
 
--- name: SetPublicGeoIpUpdateSuccess :one
+-- name: SetPublicGeoIpUpdateSuccessSecrets :one
 UPDATE public_geo_ip_settings
 SET database_type = ?,
     database_build_at = ?,
@@ -2054,16 +2057,16 @@ SET database_type = ?,
     last_update_error = '',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at;
 
--- name: SetPublicGeoIpUpdateError :one
+-- name: SetPublicGeoIpUpdateErrorSecrets :one
 UPDATE public_geo_ip_settings
 SET last_update_attempt_at = ?,
     last_update_error = ?,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1
-RETURNING id, enabled, maxmind_account_id, maxmind_license_key, database_type, database_build_at,
+RETURNING id, enabled, maxmind_account_id, CAST(secret_open('public_geo_ip_settings.maxmind_license_key',id,maxmind_license_key) AS TEXT) AS maxmind_license_key, database_type, database_build_at,
           last_update_attempt_at, last_update_success_at, last_update_error, created_at, updated_at;
 
 -- name: ListPublicTrustedProxySources :many

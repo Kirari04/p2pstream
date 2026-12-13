@@ -2,20 +2,15 @@
 import { Pencil as PencilIcon } from "@lucide/vue";
 import { Plus as PlusIcon } from "@lucide/vue";
 import { Trash2 as TrashIcon } from "@lucide/vue";
-import { computed, h, ref } from "vue";
-import { NButton, NDataTable, NTag } from "naive-ui";
-import type { DataTableColumns } from "naive-ui";
+import { computed, ref } from "vue";
+import { NButton } from "naive-ui";
 import { useManagementClient } from "@/composables/useManagementClient";
 import DisabledHint from "@/components/DisabledHint.vue";
-import EmptyState from "@/components/EmptyState.vue";
+import EmptyState from "@/components/kit/EmptyState.vue";
+import PageHeader from "@/components/kit/PageHeader.vue";
 import PublicResponseTemplateEditorModal from "@/components/editors/PublicResponseTemplateEditorModal.vue";
-import MetricCard from "@/components/ui/MetricCard.vue";
-import MetricStrip from "@/components/ui/MetricStrip.vue";
-import PageHeader from "@/components/ui/PageHeader.vue";
-import SectionCard from "@/components/ui/SectionCard.vue";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { useManagementContext } from "@/composables/useManagementContext";
-import { diagnosticExcerpt, diagnosticInspectionText } from "@/lib/diagnosticText";
 import {
   PublicResponseBodyMode,
   PublicResponseTemplateKind,
@@ -33,20 +28,6 @@ const templates = computed(() => [...(publicProxyConfig.value?.responseTemplates
   if (kindOrder !== 0) return kindOrder;
   return a.name.localeCompare(b.name);
 }));
-const summaryCards = computed(() => [
-  { label: "Templates", value: templates.value.length.toString(), detail: "Central response bodies" },
-  { label: "Generic", value: templates.value.filter((template) => template.kind === PublicResponseTemplateKind.GENERIC_BODY).length.toString(), detail: "Static, rate-limit, WAF block" },
-  { label: "Captcha", value: templates.value.filter((template) => template.kind === PublicResponseTemplateKind.WAF_CAPTCHA_PAGE).length.toString(), detail: "{{ .captcha_element_html }} required" },
-  { label: "Waiting room", value: templates.value.filter((template) => template.kind === PublicResponseTemplateKind.WAF_WAITING_ROOM_PAGE).length.toString(), detail: "Queue placeholders required" },
-  { label: "Sign-in", value: templates.value.filter((template) => template.kind === PublicResponseTemplateKind.LOCAL_ACCESS_LOGIN_PAGE).length.toString(), detail: "Local access pages" },
-]);
-const presetActions = [
-  { label: "New generic body", kind: PublicResponseTemplateKind.GENERIC_BODY },
-  { label: "New captcha page", kind: PublicResponseTemplateKind.WAF_CAPTCHA_PAGE },
-  { label: "New waiting room", kind: PublicResponseTemplateKind.WAF_WAITING_ROOM_PAGE },
-  { label: "New sign-in page", kind: PublicResponseTemplateKind.LOCAL_ACCESS_LOGIN_PAGE },
-];
-const deleteBlockedReason = "Remove all references before deleting this template.";
 const templateUsageCounts = computed(() => {
   const counts = new Map<string, number>();
   const config = publicProxyConfig.value;
@@ -71,112 +52,6 @@ const templateUsageCounts = computed(() => {
   }
   return counts;
 });
-
-const templateColumns = computed<DataTableColumns<PublicResponseTemplate>>(() => [
-  {
-    title: "Template",
-    key: "name",
-    minWidth: 180,
-    render: (template) => h("div", { class: "template-cell" }, [
-      h("bdi", {
-        class: "clip-text copy-sm weight-medium base-text",
-        dir: "ltr",
-        title: diagnosticInspectionText(template.name),
-      }, diagnosticExcerpt(template.name, 64).text),
-      template.description
-        ? h("bdi", {
-          class: "clip-text copy-xs muted-text",
-          dir: "ltr",
-          title: diagnosticInspectionText(template.description),
-        }, diagnosticExcerpt(template.description, 96).text)
-        : h("span", { class: "copy-xs muted-text" }, "No description"),
-    ]),
-  },
-  {
-    title: "Kind",
-    key: "kind",
-    width: 150,
-    render: (template) => h("div", { class: "template-cell" }, [
-      h(NTag, { size: "small", bordered: false, class: "fit-width" }, { default: () => kindLabel(template.kind) }),
-      template.contentType
-        ? h("bdi", {
-          class: "clip-text mono-text copy-xs muted-text",
-          dir: "ltr",
-          title: diagnosticInspectionText(template.contentType),
-        }, diagnosticExcerpt(template.contentType, 48).text)
-        : h("span", { class: "copy-xs muted-text" }, "Default content type"),
-    ]),
-  },
-  {
-    title: "Usage",
-    key: "usage",
-    width: 110,
-    render: (template) => h("span", {
-      class: ["copy-xs tabular-copy", usageCount(template) ? "base-text" : "muted-text"],
-    }, `${usageCount(template).toString()} ${usageCount(template) === 1 ? "reference" : "references"}`),
-  },
-  {
-    title: "Required placeholders",
-    key: "required",
-    width: 180,
-    render: (template) => requiredPlaceholderLabel(template.kind) === "none"
-      ? h("span", { class: "copy-xs muted-text" }, "None")
-      : h("code", {
-        class: "template-placeholder clip-text",
-        title: requiredPlaceholderLabel(template.kind),
-      }, requiredPlaceholderLabel(template.kind)),
-  },
-  {
-    title: "Updated",
-    key: "updated",
-    width: 150,
-    render: (template) => h("span", { class: "clip-text copy-xs muted-text tabular-copy template-block", title: formatUpdatedAt(template) }, formatUpdatedAt(template)),
-  },
-  {
-    title: "Actions",
-    key: "actions",
-    width: 190,
-    align: "right",
-    fixed: "right",
-    render: (template) => h("div", { class: "template-actions" }, [
-      h(NButton, {
-        secondary: true,
-        size: "small",
-        "aria-label": "Edit template",
-        title: "Edit template",
-        onClick: () => openEdit(template),
-      }, {
-        icon: () => h(PencilIcon, { class: "icon-sm" }),
-        default: () => "Edit",
-      }),
-      h(DisabledHint, {
-        disabled: usageCount(template) > 0 || isBusy.value,
-        reason: usageCount(template) > 0 ? deleteBlockedReason : "",
-      }, {
-        default: () => h(NButton, {
-          type: "error",
-          secondary: true,
-          size: "small",
-          "aria-label": "Delete template",
-          title: "Delete template",
-          disabled: usageCount(template) > 0 || isBusy.value,
-          onClick: () => void deleteTemplate(template),
-        }, {
-          icon: () => h(TrashIcon, { class: "icon-sm" }),
-          default: () => "Delete",
-        }),
-      }),
-    ]),
-  },
-]);
-
-function templateRowKey(template: PublicResponseTemplate): string {
-  return template.id.toString();
-}
-
-function templateRowProps(template: PublicResponseTemplate): Record<string, string> {
-  return { "data-testid": `template-row-${template.id.toString()}` };
-}
 
 function kindRank(kind: PublicResponseTemplateKind): number {
   switch (kind) {
@@ -208,19 +83,6 @@ function kindLabel(kind: PublicResponseTemplateKind): string {
   }
 }
 
-function requiredPlaceholderLabel(kind: PublicResponseTemplateKind): string {
-  switch (kind) {
-    case PublicResponseTemplateKind.WAF_CAPTCHA_PAGE:
-      return "{{ .captcha_element_html }}";
-    case PublicResponseTemplateKind.WAF_WAITING_ROOM_PAGE:
-      return "{{ .queue_position }}, {{ .retry_after_seconds }}";
-    case PublicResponseTemplateKind.LOCAL_ACCESS_LOGIN_PAGE:
-      return "action, CSRF, username, password";
-    default:
-      return "none";
-  }
-}
-
 function usageCount(template: PublicResponseTemplate): number {
   return templateUsageCounts.value.get(template.id.toString()) ?? 0;
 }
@@ -242,7 +104,7 @@ function openEdit(template: PublicResponseTemplate) {
 async function deleteTemplate(template: PublicResponseTemplate) {
   const uses = usageCount(template);
   if (uses > 0) return;
-  if (!await confirm("Delete response template", `Delete ${template.name}? This cannot be undone.`)) return;
+  if (!await confirm("Delete Response Template", `Delete ${template.name}? This cannot be undone.`)) return;
   if (!runManagementAction) return;
   await runManagementAction(async () => {
     await managementClient.deletePublicResponseTemplate({ id: template.id });
@@ -250,112 +112,232 @@ async function deleteTemplate(template: PublicResponseTemplate) {
 }
 </script>
 
-
 <template>
-  <div class="stack-xl">
-    <PageHeader title="Response templates" description="Reusable response bodies, security pages, and local-access sign-in forms.">
+  <div>
+    <PageHeader title="Response Templates">
       <template #actions>
         <NButton type="primary" size="small" @click="openCreate()">
           <template #icon><PlusIcon class="icon-sm" /></template>
-          Add template
+          Add Template
         </NButton>
       </template>
     </PageHeader>
 
-    <MetricStrip label="Response template summary">
-      <MetricCard v-for="card in summaryCards" :key="card.label" :label="card.label" :value="card.value" :detail="card.detail" />
-    </MetricStrip>
-
-    <SectionCard title="Templates" description="Reusable bodies and the configured objects that reference them." flush>
-      <template #badge><NTag size="small" :bordered="false">{{ templates.length }}</NTag></template>
-      <NDataTable
+    <section class="surface-card template-table-shell">
+      <div
         v-if="templates.length"
-        :columns="templateColumns"
-        :data="templates"
-        :row-key="templateRowKey"
-        :row-props="templateRowProps"
-        :pagination="false"
-        :bordered="false"
-       
-        :scroll-x="960"
-        table-layout="fixed"
-        size="small"
+        class="template-table"
+        role="table"
         aria-label="Response templates"
-      />
-      <EmptyState
-        v-else
-        title="No response templates"
-        description="Create reusable bodies for static targets, rate limits, WAF pages, and local-access sign-in forms."
-        action-label="Add template"
-        @action="openCreate()"
-      />
-      <template #footer>
-        <div class="template-presets">
-          <span class="copy-xs muted-text">Start from a preset</span>
-          <div class="template-presets__actions">
-            <NButton v-for="preset in presetActions" :key="preset.kind" quaternary size="small" @click="openCreate(preset.kind)">
-              {{ preset.label }}
+        :aria-rowcount="templates.length + 1"
+        aria-colcount="5"
+      >
+        <div class="template-table-header" role="row">
+          <span role="columnheader">Template</span>
+          <span role="columnheader">Kind</span>
+          <span role="columnheader">Usage</span>
+          <span role="columnheader">Updated</span>
+          <span role="columnheader" class="template-actions-heading">Actions</span>
+        </div>
+        <div
+          v-for="template in templates"
+          :key="template.id.toString()"
+          :data-testid="`template-row-${template.id.toString()}`"
+          class="template-table-row"
+          role="row"
+        >
+          <div class="template-name-cell" role="cell">
+            <p class="template-primary-text copy-sm weight-medium base-text" :title="template.name">{{ template.name }}</p>
+            <p v-if="template.description" class="template-secondary-text copy-xs muted-text" :title="template.description">{{ template.description }}</p>
+          </div>
+          <div class="template-kind-cell" role="cell">
+            <span class="template-cell-label copy-xs muted-text">Kind</span>
+            <span class="copy-sm base-text">{{ kindLabel(template.kind) }}</span>
+            <span v-if="template.contentType" class="template-content-type copy-xs muted-text" :title="template.contentType">{{ template.contentType }}</span>
+          </div>
+          <div class="template-usage-cell" role="cell">
+            <span class="template-cell-label copy-xs muted-text">Usage</span>
+            <span class="copy-sm" :class="usageCount(template) ? 'base-text' : 'muted-text'">
+              {{ usageCount(template).toString() }} {{ usageCount(template) === 1 ? "reference" : "references" }}
+            </span>
+          </div>
+          <div class="template-updated-cell" role="cell">
+            <span class="template-cell-label copy-xs muted-text">Updated</span>
+            <span class="copy-xs muted-text">{{ formatUpdatedAt(template) }}</span>
+          </div>
+          <div class="template-actions" role="cell">
+            <NButton secondary size="small" aria-label="Edit template" title="Edit template" @click="openEdit(template)">
+              <template #icon><PencilIcon class="icon-sm icon-sm" /></template>
             </NButton>
+            <DisabledHint :disabled="usageCount(template) > 0 || isBusy" :reason="usageCount(template) > 0 ? 'Remove all references before deleting this template.' : ''">
+              <NButton
+                secondary
+                size="small"
+                aria-label="Delete template"
+                title="Delete template"
+                :disabled="usageCount(template) > 0 || isBusy"
+                @click="deleteTemplate(template)"
+              >
+                <template #icon><TrashIcon class="icon-sm icon-sm" /></template>
+              </NButton>
+            </DisabledHint>
           </div>
         </div>
-      </template>
-    </SectionCard>
+      </div>
+      <EmptyState
+        v-else
+        compact
+        title="No response templates"
+        description="Create reusable bodies for static targets, rate limits, WAF pages, and local-access sign-in forms."
+      />
+    </section>
 
     <PublicResponseTemplateEditorModal ref="editor" />
   </div>
 </template>
 
 <style scoped>
-:deep(.template-cell) {
+.template-table-shell {
+  --template-actions-width: 5rem;
+  container-type: inline-size;
+  overflow: hidden;
+}
+
+.template-table-header,
+.template-table-row {
   display: grid;
+  grid-template-columns: minmax(9rem, 1.6fr) minmax(7rem, 1fr) minmax(5rem, 0.65fr) minmax(7rem, 0.85fr) var(--template-actions-width);
+  align-items: center;
+  column-gap: 1rem;
+}
+
+.template-table-header {
+  min-height: 2.25rem;
+  padding: 0.375rem 1rem;
+  border-bottom: 1px solid var(--app-border-subtle);
+  background: var(--app-panel-muted);
+  color: var(--app-text-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.template-table-row {
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--app-border-subtle);
+  transition: background-color 0.15s ease-out;
+}
+
+.template-table-row:last-child {
+  border-bottom: 0;
+}
+
+.template-table-row:hover {
+  background: var(--app-panel-muted);
+}
+
+.template-table-row > *,
+.template-name-cell,
+.template-kind-cell,
+.template-usage-cell,
+.template-updated-cell {
   min-width: 0;
-  justify-items: start;
+}
+
+.template-primary-text,
+.template-secondary-text,
+.template-content-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+
+.template-primary-text,
+.template-secondary-text {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.template-kind-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 0.125rem;
 }
 
-:deep(.template-cell > *) {
-  max-width: 100%;
-}
-
-:deep(.template-placeholder) {
-  display: block;
-  max-width: 100%;
-  color: var(--app-text-muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
-:deep(.template-block) {
+.template-content-type {
   display: block;
   max-width: 100%;
 }
 
-:deep(.tabular-copy) {
-  font-variant-numeric: tabular-nums;
+.template-usage-cell,
+.template-updated-cell {
+  display: flex;
+  align-items: center;
 }
 
-:deep(.template-actions) {
+.template-cell-label {
+  display: none;
+  font-weight: 500;
+}
+
+.template-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.375rem;
-}
-
-.template-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-}
-
-.template-presets__actions {
-  display: flex;
-  flex-wrap: wrap;
   gap: 0.25rem;
 }
 
-@media (pointer: coarse) {
-  :deep(.template-actions .n-button) {
+.template-actions-heading {
+  text-align: right;
+}
+
+@container (max-width: 42rem) {
+  .template-table-header {
+    display: none;
+  }
+
+  .template-table-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.375rem 0.5rem;
+    padding: 0.625rem 0.75rem;
+  }
+
+  .template-name-cell {
+    grid-column: 1 / 3;
+  }
+
+  .template-actions {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .template-usage-cell,
+  .template-updated-cell {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .template-cell-label {
+    display: block;
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .template-table-shell {
+    --template-actions-width: 6rem;
+  }
+
+  .template-actions :deep(.n-button) {
+    min-width: 2.75rem;
     min-height: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .template-table-row {
+    transition: none;
   }
 }
 </style>

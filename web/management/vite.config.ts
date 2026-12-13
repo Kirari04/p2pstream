@@ -1,9 +1,27 @@
 import { fileURLToPath, URL } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type ProxyOptions } from "vite";
 import vue from "@vitejs/plugin-vue";
 
 const managementProxyTarget = process.env.VITE_MANAGEMENT_PROXY_TARGET ?? "https://127.0.0.1:8081";
 const managementProxySecure = process.env.VITE_MANAGEMENT_PROXY_SECURE === "true";
+
+const managementProxy: ProxyOptions = {
+  target: managementProxyTarget,
+  secure: managementProxySecure,
+  configure(proxy) {
+    // Bridge local Vite HTTP to the management server's HTTPS connection
+    // only for same-origin requests from this loopback development server.
+    proxy.on("proxyReq", (outgoing, request) => {
+      const host = request.headers.host;
+      if (host && /^(127\.0\.0\.1|localhost):\d+$/.test(host)
+        && request.headers["sec-fetch-site"] === "same-origin"
+        && request.headers.origin === "http://" + host
+        && managementProxyTarget.startsWith("https://")) {
+        outgoing.setHeader("Origin", "https://" + host);
+      }
+    });
+  },
+};
 
 export default defineConfig({
   plugins: [vue()],
@@ -27,16 +45,8 @@ export default defineConfig({
       ],
     },
     proxy: {
-      "/p2pstream.v1.AgentManagementService": {
-        target: managementProxyTarget,
-        changeOrigin: true,
-        secure: managementProxySecure,
-      },
-      "/environments/": {
-        target: managementProxyTarget,
-        changeOrigin: true,
-        secure: managementProxySecure,
-      },
+      "/p2pstream.v1.AgentManagementService": managementProxy,
+      "/environments/": managementProxy,
     },
   },
 });

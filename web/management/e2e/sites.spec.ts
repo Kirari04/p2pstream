@@ -31,6 +31,8 @@ test("keeps the Site workspace open through draft, route, clone, failure, keyboa
   const siteName = `e2e-site-${slug}`;
   const primary = `${slug}.sites.e2e.example`;
   const listenerName = `site-http-${slug}`;
+  // One backend serves every Playwright project; a fixed port would 409 on the second project.
+  const listenerPort = (39181 + (testInfo.parallelIndex + testInfo.project.name.length)).toString();
   const httpsListenerName = `site-https-${slug}`;
   const routeCreatePayloads: Array<{ listenerId?: string; siteId?: string }> =
     [];
@@ -47,7 +49,7 @@ test("keeps the Site workspace open through draft, route, clone, failure, keyboa
     {
       name: listenerName,
       bindAddress: "127.0.0.1",
-      port: "39181",
+      port: listenerPort,
       protocol: "PUBLIC_LISTENER_PROTOCOL_HTTP",
       enabled: true,
     },
@@ -60,7 +62,7 @@ test("keeps the Site workspace open through draft, route, clone, failure, keyboa
     {
       name: httpsListenerName,
       bindAddress: "127.0.0.1",
-      port: "39443",
+      port: (Number(listenerPort) + 1000).toString(),
       protocol: "PUBLIC_LISTENER_PROTOCOL_HTTPS",
       enabled: true,
     },

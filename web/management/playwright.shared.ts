@@ -56,7 +56,6 @@ export function createManagementWebServer(options: ManagementWebServerOptions): 
       `PUBLIC_CACHE_DIR=${shellQuote(options.cacheDir)}`,
       "MANAGEMENT_BIND_ADDRESS=127.0.0.1",
       `MANAGEMENT_PORT=${options.managementPort}`,
-      'MANAGEMENT_SETUP_TOKEN="$PLAYWRIGHT_SETUP_TOKEN"',
       `BOOTSTRAP_AGENT_ID=${shellQuote(options.agentId)}`,
       `BOOTSTRAP_AGENT_NAME=${shellQuote(options.agentName)}`,
       'BOOTSTRAP_AGENT_TOKEN="$PLAYWRIGHT_AGENT_TOKEN"',
@@ -97,7 +96,6 @@ export function createManagementWebServer(options: ManagementWebServerOptions): 
       name: "management",
       command: backendCommand,
       env: {
-        PLAYWRIGHT_SETUP_TOKEN: fixtureCredential("PLAYWRIGHT_SETUP_TOKEN"),
         PLAYWRIGHT_AGENT_TOKEN: fixtureCredential("PLAYWRIGHT_AGENT_TOKEN"),
       },
       port: Number(options.managementPort),

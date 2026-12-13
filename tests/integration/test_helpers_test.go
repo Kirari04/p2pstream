@@ -13,7 +13,6 @@ import (
 
 	p2pstreamv1 "p2pstream/gen/proto/p2pstream/v1"
 	"p2pstream/gen/proto/p2pstream/v1/p2pstreamv1connect"
-	"p2pstream/internal/config"
 	"p2pstream/internal/db"
 	"p2pstream/internal/server"
 )
@@ -21,15 +20,7 @@ import (
 const (
 	testAdminUsername = "admin"
 	testAdminPassword = "correct horse battery staple"
-	testSetupToken    = "test-setup-token"
 )
-
-func testManagementConfig(cfg config.Config) *config.Config {
-	if cfg.ManagementSetupToken == "" {
-		cfg.ManagementSetupToken = testSetupToken
-	}
-	return &cfg
-}
 
 func newTestDB(t *testing.T) *db.DB {
 	t.Helper()
@@ -134,9 +125,8 @@ func createAdminSession(t *testing.T, client p2pstreamv1connect.AgentManagementS
 
 	ctx := context.Background()
 	_, err := client.SetupAdmin(ctx, connect.NewRequest(&p2pstreamv1.SetupAdminRequest{
-		Username:   testAdminUsername,
-		Password:   testAdminPassword,
-		SetupToken: testSetupToken,
+		Username: testAdminUsername,
+		Password: testAdminPassword,
 	}))
 	if err != nil {
 		t.Fatalf("setup admin: %v", err)
