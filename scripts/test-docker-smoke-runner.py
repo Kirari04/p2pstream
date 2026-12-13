@@ -25,7 +25,7 @@ class SmokeRunnerTests(unittest.TestCase):
         docker.write_text("""#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-keys = ('SMOKE_SETUP_TOKEN', 'SMOKE_AGENT_TOKEN', 'SMOKE_ADMIN_PASSWORD')
+keys = ('SMOKE_AGENT_TOKEN', 'SMOKE_ADMIN_PASSWORD')
 with Path(os.environ['SMOKE_TEST_CALLS']).open('a') as out:
     out.write(json.dumps({'args': sys.argv[1:], 'credentials': {k: os.environ[k] for k in keys}}) + '\\n')
 sys.exit(int(os.environ.get('SMOKE_TEST_UP_STATUS', '0')) if 'up' in sys.argv else 0)
@@ -33,7 +33,6 @@ sys.exit(int(os.environ.get('SMOKE_TEST_UP_STATUS', '0')) if 'up' in sys.argv el
         docker.chmod(0o755)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         SMOKE_TEST_CALLS=str(self.calls),
-                        SMOKE_SETUP_TOKEN="inherited-value-must-be-replaced",
                         SMOKE_AGENT_TOKEN="inherited-value-must-be-replaced",
                         SMOKE_ADMIN_PASSWORD="inherited-value-must-be-replaced")
 
@@ -56,7 +55,7 @@ sys.exit(int(os.environ.get('SMOKE_TEST_UP_STATUS', '0')) if 'up' in sys.argv el
         for result, batch in zip(results, (calls[:3], calls[3:])):
             self.assertTrue(all(call["credentials"] == batch[0]["credentials"] for call in batch))
             values = list(batch[0]["credentials"].values())
-            self.assertEqual(len(set(values)), 3)
+            self.assertEqual(len(set(values)), 2)
             for value in values:
                 self.assertRegex(value, r"^[0-9a-f]{64}$")
                 self.assertNotIn(value, result.stdout + result.stderr)

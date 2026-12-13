@@ -16,7 +16,7 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_BIND_ADDRESS`        | `0.0.0.0`                    | Management bind address. Set `127.0.0.1` only when local-only management is intentional.      |
 | `CONFIG_DIR`                     | `p2pstream-data`             | Directory for default SQLite database and certificates. Docker sets `/data`.                 |
 | `DATABASE_URL`                   | derived                      | SQLite DSN. When unset, uses `${CONFIG_DIR}/p2pstream.db` with WAL and foreign keys enabled. |
-| `ENV`                            | `development`                | Use `production` for production logging/cookie behavior.                                     |
+| `ENV`                            | `production`                 | Controls logging and session cookie security.                                     |
 | `MANAGEMENT_UI_DISABLED`         | `false`                      | Disable browser UI; ConnectRPC APIs and the agent Yamux tunnel remain available.             |
 | `MANAGEMENT_UI_DIST_DIR`         | `web/management/dist`        | Built management UI files. Runtime image sets `/app/web/management/dist`.                    |
 | `MANAGEMENT_UI_DEV_PROXY`        | empty                        | Development-only management UI proxy target.                                                 |
@@ -26,8 +26,8 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_TLS_KEY_FILE`        | empty                        | Management server private key for `provided` mode.                                           |
 | `MANAGEMENT_TLS_CLIENT_CA_FILE`  | empty                        | Optional CA used to verify agent client certificates.                                        |
 | `MANAGEMENT_ALLOW_INSECURE_HTTP` | `false`                      | Required when `MANAGEMENT_TLS_MODE=off`.                                                     |
+| `MANAGEMENT_SETUP_TOKEN`          | unset                        | Optional initial setup secret for existing automation. Accepts 32–4096 characters. |
 | `MANAGEMENT_PUBLIC_URL`          | derived                      | Must be an absolute `https://` URL. Used in generated agent setup snippets and browser links. |
-| `MANAGEMENT_SETUP_TOKEN`         | generated                    | Optional first-admin setup token. Configured values require at least 32 random characters; if unset, a one-time token is generated and logged. |
 | `MANAGEMENT_TRUSTED_PROXY_CIDRS` | empty                        | Comma/space-separated CIDRs allowed to supply the management client-IP header. Keep empty for direct management access. |
 | `MANAGEMENT_CLIENT_IP_HEADER`    | `X-Forwarded-For`            | Client-IP header accepted only from a peer in `MANAGEMENT_TRUSTED_PROXY_CIDRS`.                |
 | `MANAGEMENT_CLIENT_IP_MODE`      | `trusted_chain`              | `trusted_chain` for an append-only trusted chain, or `single_ip` when the edge overwrites one IP. |
@@ -54,6 +54,7 @@ Set these on the server process via `.env` or environment. They control manageme
 | `AGENT_UPDATE_HTTP_TIMEOUT_MILLIS` | `15000`                   | End-to-end timeout for bounded catalog HTTP requests; range `1000`–`60000`. |
 | `OBSERVABILITY_RETENTION_DAYS`   | `30`                         | Retention window for recorded observability data.                                            |
 | `OBSERVABILITY_MAX_ROWS`         | `1000000`                    | Maximum retained proxy request events and agent stat rows. Set `0` to disable this cap.       |
+| `OBSERVABILITY_REQUEST_EVENTS`   | `problems`                   | Which requests keep an individual event row: `problems` stores failed (status `400`+), errored, and retried requests, limited to a few samples per second for each route, status, and error kind; `all` stores every request. Request counts, dashboards, and Diagnostics rankings count every request in both modes. |
 | `LOGIN_THROTTLE_MAX_KEYS`        | `50000`                      | Total in-memory login throttle budget split between username and client-address trackers; active blocks are retained until expiry. |
 | `TUNNEL_MAX_STREAM_WINDOW_BYTES` | `1073741824` | Maximum Yamux receive credit per stream. Starts at up to `512 KiB`; measured consumption and session RTT guide growth, with additional storage reserved first. |
 | `SERVER_TUNNEL_MAX_CONCURRENT_STREAMS` | `0`                  | `0` enables adaptive admission up to a `65536` implementation guard. An explicit value sets the server-wide upper bound; local memory/file-descriptor safety may still lower live admission. Range `1`–`65536`. |
@@ -116,6 +117,7 @@ When tunnel window or concurrency values are supplied to the installer, they are
 | `AGENT_ID`                        | Generated agent public ID from management.                           |
 | `AGENT_TOKEN`                     | One-time generated or rotated token from management.                 |
 | `AGENT_NAME`                      | Optional local display name.                                         |
+| `AGENT_PIN_MANAGEMENT_CA`         | When true, use only the configured or managed CA bundle when present. New installer and generated configurations enable it. Older configurations retain system roots alongside custom roots. |
 | `MANAGEMENT_CA_FILE`              | PEM CA bundle used to verify management HTTPS.                       |
 | `MANAGEMENT_CA_PEM_BASE64`        | Base64 PEM CA bundle used to verify management HTTPS.                |
 | `MANAGEMENT_TRUST_FILE`            | Writable durable CA bundle used for acknowledged certificate rotation. The systemd installer sets this automatically. |
@@ -161,7 +163,7 @@ Set these as environment variables before running the Linux agent installer scri
 - `MANAGEMENT_TLS_MODE=off` requires `MANAGEMENT_ALLOW_INSECURE_HTTP=true`.
 - `MANAGEMENT_PUBLIC_URL` must be absolute and must use `https`, unless management TLS is off and insecure HTTP is explicitly allowed.
 - `MANAGEMENT_BIND_ADDRESS` defaults to all interfaces so agents and remote clients can connect. Set it to `127.0.0.1` only for local-only management or when a local reverse proxy fronts management.
-- Configured `MANAGEMENT_SETUP_TOKEN` and `BOOTSTRAP_AGENT_TOKEN` values must contain at least 32 characters of cryptographically random data.
+- A configured `BOOTSTRAP_AGENT_TOKEN` must contain at least 32 characters of cryptographically random data.
 - `MANAGEMENT_TRUSTED_PROXY_CIDRS` accepts explicit CIDRs but rejects `/0` catch-all ranges. Headers from other peers are ignored. A trusted peer with a missing or malformed identity header cannot attempt login.
 - Public header, body, idle-timeout, concurrency, and connection limits must stay within their documented bounds; the per-target request ceiling cannot exceed the global ceiling.
 - Proxy target URLs are origins only: `http://` or `https://` plus host and optional port. Configure upstream authentication separately; paths, queries, fragments, and URL credentials are rejected.
@@ -183,7 +185,9 @@ Set these as environment variables before running the Linux agent installer scri
 
 `CONFIG_DIR` is created or tightened to `0700`. The managed certificate directory is `${CONFIG_DIR}/certs`; an enabled managed GeoLite2 Country database is stored under `${CONFIG_DIR}/geoip`, whose directory and database file are tightened to `0700` and `0600`. SQLite directories created by p2pstream use `0700`, and database/WAL/SHM files are set to `0600`. When `DATABASE_URL` points into an existing directory, p2pstream preserves that directory's mode; secure that directory and its backups separately. If the default `${CONFIG_DIR}/p2pstream.db` is absent while a legacy working-directory `p2pstream.db` exists, startup fails with an unsupported-location error. Move the database into `${CONFIG_DIR}` or set `DATABASE_URL` explicitly; no automatic database copying is performed.
 
-Management session cookies are Secure when management TLS is enabled, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`.
+For explicit HTTP-only management with `MANAGEMENT_TLS_MODE=off` and `MANAGEMENT_ALLOW_INSECURE_HTTP=true`, an unset `ENV` keeps the previous development behavior unless the public URL uses HTTPS.
+
+Management session cookies are Secure when management TLS is enabled, the public URL uses HTTPS, `ENV=production`, or `MANAGEMENT_COOKIE_SECURE=true`.
 
 Explicit request guards and actual resource exhaustion can still return `503 Service Unavailable` with `Retry-After: 1`; local capacity rejection does not mark the origin unhealthy. Reusable public and remote-environment transports retain idle connections for 30 seconds. The shared stream resource budget bounds their lifetime; there is no separate 256-target pool ceiling. Saturated pooled dials can reclaim eligible idle connections. A busy agent at its negotiated stream limit waits inside the reusable transport so returning keep-alive connections can serve queued requests. Safe local admission handoff to reserved one-shot capacity remains available; management mutations are never replayed after headers or body bytes are sent.
 

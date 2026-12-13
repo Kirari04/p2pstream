@@ -139,7 +139,7 @@ func (a *App) validatePublicRouteTargets(
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("route target ID cannot be negative"))
 		}
 		if target.Id > 0 {
-			if _, ok := existingSecrets.TargetIDs[target.Id]; !ok {
+			if _, ok := existingSecrets.DestinationPolicies[target.Id]; !ok {
 				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("route target %d does not belong to this route", target.Id))
 			}
 			if _, ok := seenTargetIDs[target.Id]; ok {
@@ -174,7 +174,14 @@ func (a *App) validatePublicRouteTargets(
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("route target name must be at most 128 characters without CR or LF"))
 		}
 
+		policy, err := validateDestinationPolicy(target.DestinationPolicy,
+			targetType == publicRouteTargetTypeProxy && transport == publicRouteTargetTransportDirect,
+			existingSecrets.DestinationPolicies[target.Id])
+		if err != nil {
+			return nil, err
+		}
 		params := db.CreatePublicRouteTargetParams{
+			DestinationPolicyJson:               policy,
 			Name:                                name,
 			Position:                            int64(idx),
 			PriorityGroup:                       target.PriorityGroup,

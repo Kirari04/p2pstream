@@ -48,3 +48,32 @@ test("failed safety refresh invalidates the previous preview and displays its er
   await expect(start).toBeDisabled();
   await expect(dialog.getByText("Rollout settings changed after the last safety preview. Preview again before starting.")).toBeVisible();
 });
+
+test("a stalled preview can be cancelled and a new preview can complete", async ({ page }) => {
+  await page.goto("/e2e/fixtures/agent-rollout.html?failure=preview-stall#/agent/updates");
+  const plan = page.getByRole("button", { name: "Plan rollout", exact: true });
+  await plan.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Preview safety", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await plan.click();
+  await dialog.getByRole("button", { name: "Preview safety", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Start campaign", exact: true })).toBeEnabled();
+  await expect(page.getByLabel("Fixture requests")).toHaveText("Preview requests: 2; Create requests: 0; Global errors: 0");
+});
+
+test("campaign history pages through summaries and loads assignments on demand", async ({ page }) => {
+  await page.goto("/e2e/fixtures/agent-rollout.html?history#/agent/updates");
+  await expect(page.getByRole("heading", { name: "History campaign 21", exact: true })).toBeVisible();
+  await expect(page.getByText("History agent 21", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  const campaign = page.getByRole("article", { name: "History campaign 1", exact: true });
+  await expect(campaign).toBeVisible();
+  await expect(campaign.getByText("1/1", { exact: true })).toBeVisible();
+  await campaign.getByText("Inspect 1 agent assignment", { exact: true }).click();
+  await expect(campaign.getByText("History agent 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Previous", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "History campaign 21", exact: true })).toBeVisible();
+  await expect(page.getByText("History agent 1", { exact: true })).toHaveCount(0);
+});

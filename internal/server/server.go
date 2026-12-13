@@ -242,10 +242,9 @@ type App struct {
 	ProxyIsRunning atomic.Bool
 	ProxyLastError atomic.Pointer[string]
 
-	setupMu             sync.Mutex
-	setupTokenHash      string
-	generatedSetupToken string
-	setupTokenLogOnce   sync.Once
+	setupMu        sync.Mutex
+	setupTokenHash string
+	setupTokenPath string
 
 	proxyMu                   sync.Mutex
 	proxyServiceActive        bool
@@ -267,8 +266,9 @@ type App struct {
 	publicGeoMaintenanceCancel  context.CancelFunc
 	publicGeoMaintenanceWG      sync.WaitGroup
 
-	observabilityMu          sync.Mutex
-	observabilityLastCleanup time.Time
+	observabilityMu             sync.Mutex
+	observabilityLastCleanup    time.Time
+	observabilityProblemSamples observabilityProblemSampleLimiter
 
 	agentTunnelBeforeFinalAuth            func(db.Agent)
 	agentDisconnectAfterHubRemoval        func(*AgentConn, bool)
@@ -366,8 +366,10 @@ func NewAppWithError(cfg *config.Config, database *db.DB) (*App, error) {
 	}
 	app.applyServices(newAppServices(cfg, app))
 	if database != nil {
+		if err := app.prepareSetupToken(); err != nil {
+			return nil, err
+		}
 		app.closeStaleAgentConnections(context.Background(), time.Now().UTC())
-		app.initializeSetupToken(context.Background())
 		app.ensureBootstrapAgent(context.Background())
 		if err := app.loadAgentUpdateCordons(context.Background()); err != nil {
 			return nil, fmt.Errorf("load managed-update cordons: %w", err)
@@ -394,14 +396,14 @@ func (a *App) closeStaleAgentConnections(ctx context.Context, now time.Time) {
 
 // RegisterManagementRoutes attaches the agent tunnel and ConnectRPC APIs (Port 8081).
 func (a *App) RegisterManagementRoutes(mux *http.ServeMux) {
-	mux.HandleFunc(tunnel.BootstrapPath, a.agentTunnelHandler)
-	mux.Handle(environmentProxyPrefix, a.environmentProxyHandler())
+	mux.Handle(tunnel.BootstrapPath, a.managementSecurityHandler(http.HandlerFunc(a.agentTunnelHandler)))
+	mux.Handle(environmentProxyPrefix, a.managementSecurityHandler(a.environmentProxyHandler()))
 	path, handler := p2pstreamv1connect.NewAgentManagementServiceHandler(a,
 		connect.WithReadMaxBytes(managementRPCMaxMessageBytes),
 		connect.WithCodec(strictProtoJSONCodec{name: "json"}),
 		connect.WithCodec(strictProtoJSONCodec{name: "json; charset=utf-8"}),
 	)
-	mux.Handle(path, a.agentUpdateHTTPAdmission(handler))
+	mux.Handle(path, a.managementSecurityHandler(a.agentUpdateHTTPAdmission(handler)))
 	if !a.Config.ManagementUIDisabled {
 		mux.Handle("/", managementui.NewHandler(a.Config.ManagementUIDevProxy, a.Config.ManagementUIDistDir))
 	}

@@ -12,10 +12,9 @@ esac
 random_credential() {
   LC_ALL=C od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
 }
-SMOKE_SETUP_TOKEN=$(random_credential)
 SMOKE_AGENT_TOKEN=$(random_credential)
 SMOKE_ADMIN_PASSWORD=$(random_credential)
-export SMOKE_SETUP_TOKEN SMOKE_AGENT_TOKEN SMOKE_ADMIN_PASSWORD
+export SMOKE_AGENT_TOKEN SMOKE_ADMIN_PASSWORD
 
 # Stable per checkout so the clean target can recover an interrupted run without
 # touching another checkout's stack. --env-file suppresses Compose's .env loading.

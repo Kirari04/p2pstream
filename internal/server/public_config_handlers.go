@@ -507,12 +507,12 @@ func (a *App) existingPublicRouteTargetSecrets(ctx context.Context, routeID int6
 		return existingPublicRouteTargetSecrets{}, err
 	}
 	secrets := existingPublicRouteTargetSecrets{
-		TargetIDs:          make(map[int64]struct{}, len(targets)),
-		UpstreamHeaders:    make(map[int64]existingSensitiveUpstreamHeaderValue),
-		BasicAuthPasswords: make(map[int64]string),
+		DestinationPolicies: make(map[int64]string, len(targets)),
+		UpstreamHeaders:     make(map[int64]existingSensitiveUpstreamHeaderValue),
+		BasicAuthPasswords:  make(map[int64]string),
 	}
 	for _, target := range targets {
-		secrets.TargetIDs[target.ID] = struct{}{}
+		secrets.DestinationPolicies[target.ID] = target.DestinationPolicyJson
 		if target.UpstreamBasicAuthEnabled != 0 && target.UpstreamBasicAuthPassword != "" {
 			secrets.BasicAuthPasswords[target.ID] = target.UpstreamBasicAuthPassword
 		}
@@ -718,7 +718,8 @@ func publicRouteTargetUpdateParams(id int64, params db.CreatePublicRouteTargetPa
 		PriorityGroup: params.PriorityGroup, Weight: params.Weight, Enabled: params.Enabled,
 		TargetType: params.TargetType, Url: params.Url, Transport: params.Transport,
 		AgentSelectorJson: params.AgentSelectorJson, AgentLoadBalancing: params.AgentLoadBalancing,
-		TlsSkipVerify: params.TlsSkipVerify, UpstreamBasicAuthEnabled: params.UpstreamBasicAuthEnabled,
+		DestinationPolicyJson: params.DestinationPolicyJson,
+		TlsSkipVerify:         params.TlsSkipVerify, UpstreamBasicAuthEnabled: params.UpstreamBasicAuthEnabled,
 		UpstreamBasicAuthUsername: params.UpstreamBasicAuthUsername, UpstreamBasicAuthPassword: params.UpstreamBasicAuthPassword,
 		UpstreamResponseHeaderTimeoutMillis: params.UpstreamResponseHeaderTimeoutMillis,
 		HealthCheckEnabled:                  params.HealthCheckEnabled, HealthCheckMethod: params.HealthCheckMethod,
@@ -737,7 +738,8 @@ func publicRouteTargetStoredUpdateParams(target db.PublicRouteTarget) db.UpdateP
 		PriorityGroup: target.PriorityGroup, Weight: target.Weight, Enabled: target.Enabled,
 		TargetType: target.TargetType, Url: target.Url, Transport: target.Transport,
 		AgentSelectorJson: target.AgentSelectorJson, AgentLoadBalancing: target.AgentLoadBalancing,
-		TlsSkipVerify: target.TlsSkipVerify, UpstreamBasicAuthEnabled: target.UpstreamBasicAuthEnabled,
+		DestinationPolicyJson: target.DestinationPolicyJson,
+		TlsSkipVerify:         target.TlsSkipVerify, UpstreamBasicAuthEnabled: target.UpstreamBasicAuthEnabled,
 		UpstreamBasicAuthUsername: target.UpstreamBasicAuthUsername, UpstreamBasicAuthPassword: target.UpstreamBasicAuthPassword,
 		UpstreamResponseHeaderTimeoutMillis: target.UpstreamResponseHeaderTimeoutMillis,
 		HealthCheckEnabled:                  target.HealthCheckEnabled, HealthCheckMethod: target.HealthCheckMethod,

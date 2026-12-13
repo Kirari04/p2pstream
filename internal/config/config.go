@@ -25,12 +25,23 @@ const (
 	certsDirName     = "certs"
 )
 
+// Values of Config.ObservabilityRequestEvents, which selects the requests that
+// keep a stored event row. Load always yields one of them. A Config built in
+// code without the field keeps every row, as before the setting existed.
+const (
+	// ObservabilityRequestEventsProblems stores rows only for failed, errored,
+	// or retried requests. Rollups still count every request.
+	ObservabilityRequestEventsProblems = "problems"
+	// ObservabilityRequestEventsAll stores one row for every request.
+	ObservabilityRequestEventsAll = "all"
+)
+
 type Config struct {
 	ManagementPort                    string `env:"MANAGEMENT_PORT" envDefault:"8081"`
 	ManagementBindAddress             string `env:"MANAGEMENT_BIND_ADDRESS" envDefault:"0.0.0.0"`
 	ConfigDir                         string `env:"CONFIG_DIR" envDefault:"p2pstream-data"`
 	DatabaseURL                       string `env:"DATABASE_URL"`
-	Env                               string `env:"ENV" envDefault:"development"` // development or production
+	Env                               string `env:"ENV" envDefault:"production"` // development or production
 	ManagementUIDisabled              bool   `env:"MANAGEMENT_UI_DISABLED" envDefault:"false"`
 	ManagementUIDevProxy              string `env:"MANAGEMENT_UI_DEV_PROXY"`
 	ManagementUIDistDir               string `env:"MANAGEMENT_UI_DIST_DIR" envDefault:"web/management/dist"`
@@ -68,6 +79,7 @@ type Config struct {
 	BootstrapAgentToken               string `env:"BOOTSTRAP_AGENT_TOKEN"`
 	ObservabilityRetentionDays        int    `env:"OBSERVABILITY_RETENTION_DAYS" envDefault:"30"`
 	ObservabilityMaxRows              int64  `env:"OBSERVABILITY_MAX_ROWS" envDefault:"1000000"`
+	ObservabilityRequestEvents        string `env:"OBSERVABILITY_REQUEST_EVENTS" envDefault:"problems"`
 	LoginThrottleMaxKeys              int    `env:"LOGIN_THROTTLE_MAX_KEYS" envDefault:"50000"`
 	TunnelMaxStreamWindowBytes        int64  `env:"TUNNEL_MAX_STREAM_WINDOW_BYTES" envDefault:"1073741824"`
 	ServerTunnelMaxConcurrentStreams  int64  `env:"SERVER_TUNNEL_MAX_CONCURRENT_STREAMS" envDefault:"0"`
@@ -118,6 +130,12 @@ func loadConfig(guard func(*Config) error) (*Config, error) {
 	}
 	if err := validateManagementTLSConfig(cfg); err != nil {
 		return nil, err
+	}
+
+	// An operator who explicitly enabled plain HTTP without setting ENV
+	// previously got non-Secure cookies. Preserve that intentional opt-in.
+	if _, explicit := os.LookupEnv("ENV"); !explicit && cfg.ManagementTLSMode == "off" && cfg.ManagementAllowInsecureHTTP && !strings.HasPrefix(strings.ToLower(cfg.ManagementPublicURL), "https://") {
+		cfg.Env = "development"
 	}
 
 	if strings.TrimSpace(cfg.ConfigDir) == "" {
@@ -172,6 +190,14 @@ func validateManagementTLSConfig(cfg *Config) error {
 	}
 	if cfg.ObservabilityMaxRows < 0 {
 		return errors.New("OBSERVABILITY_MAX_ROWS must be greater than or equal to 0")
+	}
+	cfg.ObservabilityRequestEvents = strings.ToLower(strings.TrimSpace(cfg.ObservabilityRequestEvents))
+	switch cfg.ObservabilityRequestEvents {
+	case "":
+		cfg.ObservabilityRequestEvents = ObservabilityRequestEventsProblems
+	case ObservabilityRequestEventsProblems, ObservabilityRequestEventsAll:
+	default:
+		return errors.New("OBSERVABILITY_REQUEST_EVENTS must be problems or all")
 	}
 	if cfg.LoginThrottleMaxKeys <= 0 {
 		return errors.New("LOGIN_THROTTLE_MAX_KEYS must be greater than 0")
@@ -243,7 +269,6 @@ func validateManagementTLSConfig(cfg *Config) error {
 	cfg.ManagementTLSClientCAFile = strings.TrimSpace(cfg.ManagementTLSClientCAFile)
 	cfg.ManagementTLSMode = strings.ToLower(strings.TrimSpace(cfg.ManagementTLSMode))
 	cfg.ManagementPublicURL = strings.TrimSpace(cfg.ManagementPublicURL)
-	cfg.ManagementSetupToken = strings.TrimSpace(cfg.ManagementSetupToken)
 	cfg.ManagementTrustedProxyCIDRs = strings.TrimSpace(cfg.ManagementTrustedProxyCIDRs)
 	cfg.ManagementClientIPHeader = strings.TrimSpace(cfg.ManagementClientIPHeader)
 	cfg.ManagementClientIPMode = strings.ToLower(strings.TrimSpace(cfg.ManagementClientIPMode))
@@ -271,6 +296,7 @@ func validateManagementTLSConfig(cfg *Config) error {
 	cfg.BootstrapAgentID = strings.TrimSpace(cfg.BootstrapAgentID)
 	cfg.BootstrapAgentName = strings.TrimSpace(cfg.BootstrapAgentName)
 	cfg.BootstrapAgentToken = strings.TrimSpace(cfg.BootstrapAgentToken)
+	cfg.ManagementSetupToken = strings.TrimSpace(cfg.ManagementSetupToken)
 	if err := validateConfiguredSecret("MANAGEMENT_SETUP_TOKEN", cfg.ManagementSetupToken); err != nil {
 		return err
 	}
@@ -445,19 +471,26 @@ func (c *Config) WritePublicTLSCertificateFiles(listenerID, mappingID int64, cer
 	if err := os.Chmod(dir, 0700); err != nil {
 		return "", "", fmt.Errorf("failed to set permissions on TLS certificate directory %q: %w", dir, err)
 	}
-	if err := os.WriteFile(certPath, certPEM, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to write TLS certificate %q: %w", certPath, err)
+	if err := writePrivateFile(certPath, certPEM); err != nil {
+		return "", "", err
 	}
-	if err := os.Chmod(certPath, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to set permissions on TLS certificate %q: %w", certPath, err)
-	}
-	if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to write TLS private key %q: %w", keyPath, err)
-	}
-	if err := os.Chmod(keyPath, 0600); err != nil {
-		return "", "", fmt.Errorf("failed to set permissions on TLS private key %q: %w", keyPath, err)
+	if err := writePrivateFile(keyPath, keyPEM); err != nil {
+		return "", "", err
 	}
 	return certPath, keyPath, nil
+}
+
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".cert-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func defaultDatabaseURL(dbPath string) string {

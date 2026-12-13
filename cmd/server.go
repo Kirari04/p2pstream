@@ -157,7 +157,6 @@ var serverCmd = &cobra.Command{
 			}
 			displayAddr := managementDisplayAddress(mgmtAddr)
 			managementURL := scheme + "://" + displayAddr
-			app.LogGeneratedSetupToken(managementURL)
 			log.Info().
 				Str("url", managementURL).
 				Str("bind", mgmtAddr).

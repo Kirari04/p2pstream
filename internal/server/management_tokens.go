@@ -45,6 +45,7 @@ func (a *App) CreateManagementAccessToken(
 	row, err := a.DB.CreateManagementAccessToken(ctx, db.CreateManagementAccessTokenParams{
 		Name:      name,
 		TokenHash: tokenHash,
+		ReadOnly:  boolInt(req.Msg.ReadOnly),
 		Enabled:   boolInt(req.Msg.Enabled),
 		ExpiresAt: expiresAt,
 	})
@@ -77,6 +78,20 @@ func (a *App) ListManagementAccessTokens(
 	return connect.NewResponse(resp), nil
 }
 
+func (a *App) SetManagementAccessTokenEnabled(ctx context.Context, req *connect.Request[p2pstreamv1.SetManagementAccessTokenEnabledRequest]) (*connect.Response[p2pstreamv1.SetManagementAccessTokenEnabledResponse], error) {
+	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
+		return nil, err
+	}
+	n, err := a.DB.SetManagementAccessTokenEnabled(ctx, db.SetManagementAccessTokenEnabledParams{ID: req.Msg.Id, Enabled: boolInt(req.Msg.Enabled)})
+	if err != nil {
+		return nil, publicDBError(err)
+	}
+	if n == 0 {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("access token not found"))
+	}
+	return connect.NewResponse(&p2pstreamv1.SetManagementAccessTokenEnabledResponse{}), nil
+}
+
 func (a *App) DeleteManagementAccessToken(
 	ctx context.Context,
 	req *connect.Request[p2pstreamv1.DeleteManagementAccessTokenRequest],
@@ -94,7 +109,7 @@ func validateManagementAccessTokenExpiry(expiresAtMillis int64) (sql.NullTime, e
 	if expiresAtMillis == 0 {
 		return sql.NullTime{}, nil
 	}
-	expiresAt := time.UnixMilli(expiresAtMillis)
+	expiresAt := time.UnixMilli(expiresAtMillis).UTC()
 	if !expiresAt.After(time.Now()) {
 		return sql.NullTime{}, connect.NewError(connect.CodeInvalidArgument, errors.New("access token expiry must be in the future"))
 	}
@@ -106,6 +121,7 @@ func managementAccessTokenToProto(row db.ManagementAccessToken) *p2pstreamv1.Man
 		Id:                   row.ID,
 		Name:                 row.Name,
 		Enabled:              row.Enabled != 0,
+		ReadOnly:             row.Role == "viewer",
 		ExpiresAtUnixMillis:  nullTimeUnixMillis(row.ExpiresAt),
 		LastUsedAtUnixMillis: nullTimeUnixMillis(row.LastUsedAt),
 		CreatedAtUnixMillis:  row.CreatedAt.UnixMilli(),

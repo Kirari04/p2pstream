@@ -6,9 +6,7 @@ The local instance is always available as the virtual **Local** environment in t
 
 ## API Tokens
 
-Create API tokens by choosing **API tokens** under **System**. The page operates on the instance selected in the header environment selector. Tokens are shown once when created, start with `p2pat_`, and grant admin management API access.
-
-API tokens are general admin API credentials for the selected instance. They can be used by remote environments, scripts, or other API clients that need management API access.
+Create API tokens by choosing **API tokens** under **System**. The page operates on the instance selected in the header environment selector. Tokens start with `p2pat_` and are shown once. Select **Read only** for integrations that read status, dashboard data, or public proxy configuration. Use administrator access for remote management. You can disable and re-enable a token or revoke it permanently. Resetting a management password revokes every management API token on that instance.
 
 | Field | Behavior |
 | --- | --- |
@@ -43,7 +41,7 @@ The URL is normalized without a trailing slash. HTTP URLs are not accepted for e
 
 <figure class="doc-screenshot">
   <img src="../assets/new/settings_environment_editor_modal.png" alt="p2pstream Edit Environment drawer showing name, management URL, Direct or Agent transport, retained access-token state, response-header timeout, and enabled state">
-  <figcaption>The environment drawer stores the remote management URL, transport, access token, enabled state, and response-header timeout before certificate discovery and trust. When editing, leave the access-token field blank to retain the saved token.</figcaption>
+  <figcaption>The environment drawer stores the remote management URL, transport, access token, enabled state, and response-header timeout before certificate discovery and trust. Leave the token blank to keep it when editing the same origin. Changing the host or port requires a new token. Changing the URL clears certificate trust.</figcaption>
 </figure>
 
 <figure class="doc-screenshot">

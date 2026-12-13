@@ -120,6 +120,7 @@ export default defineConfig({
           { text: "Ports", link: "/reference/ports" },
           { text: "LLM-Ready Docs", link: "/reference/llms" },
           { text: "License", link: "/reference/license" },
+          { text: "Development and Releases", link: "/development/local-development" },
           { text: "Database", link: "/reference/database" },
           { text: "Sites and Domain Aliases", link: "/reference/sites" },
           { text: "Routing Rules", link: "/reference/routing-rules" },

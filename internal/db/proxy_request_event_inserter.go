@@ -58,9 +58,20 @@ func PrepareProxyRequestEventInserter(ctx context.Context, tx *sql.Tx) (*ProxyRe
 	}
 	stmt, err := tx.PrepareContext(ctx, insertProxyRequestEventAt)
 	if err != nil {
-		return nil, err
+		return nil, proxyRequestEventInsertError(ctx, err)
 	}
 	return &ProxyRequestEventInserter{tx: tx, stmt: stmt}, nil
+}
+
+// Automatic rollback can close a statement before database/sql checks ctx.
+// Keep cancellation detectable without losing a concurrent database error.
+func proxyRequestEventInsertError(ctx context.Context, err error) error {
+	if err != nil {
+		if cause := ctx.Err(); cause != nil && !errors.Is(err, cause) {
+			return errors.Join(cause, err)
+		}
+	}
+	return err
 }
 
 func (i *ProxyRequestEventInserter) Insert(ctx context.Context, arg InsertProxyRequestEventAtParams) error {
@@ -69,7 +80,7 @@ func (i *ProxyRequestEventInserter) Insert(ctx context.Context, arg InsertProxyR
 	}
 	var args [23]any
 	_, err := i.stmt.ExecContext(ctx, appendProxyRequestEventArgs(args[:0], arg)...)
-	return err
+	return proxyRequestEventInsertError(ctx, err)
 }
 
 // InsertBatch amortizes SQLite execution and cancellation coordination over
@@ -92,7 +103,7 @@ func (i *ProxyRequestEventInserter) InsertBatch(ctx context.Context, events []In
 			if *statement == nil {
 				stmt, err := i.tx.PrepareContext(ctx, query)
 				if err != nil {
-					return err
+					return proxyRequestEventInsertError(ctx, err)
 				}
 				*statement = stmt
 			}
@@ -105,7 +116,7 @@ func (i *ProxyRequestEventInserter) InsertBatch(ctx context.Context, events []In
 				}
 			}
 			if _, err := (*statement).ExecContext(ctx, args...); err != nil {
-				return err
+				return proxyRequestEventInsertError(ctx, err)
 			}
 			events = events[proxyRequestEventInsertBatchRows:]
 		}

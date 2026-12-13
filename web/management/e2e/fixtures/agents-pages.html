@@ -1,0 +1,90 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<div id="app"></div>
+<script type="module">
+import { createApp, h, computed } from 'vue';
+import { createRouter, createWebHashHistory, RouterView } from 'vue-router';
+import { NConfigProvider, NDialogProvider, NMessageProvider, darkTheme } from 'naive-ui';
+import { create } from '@bufbuild/protobuf';
+import * as schemas from '/src/gen/proto/p2pstream/v1/management_pb.ts';
+import * as keys from '/src/composables/managementContextKeys.ts';
+import AgentHealth from '/src/views/AgentHealth.vue';
+import AgentUpdates from '/src/views/AgentUpdates.vue';
+import '/src/styles.css';
+
+// Mounts the real Agents views with a read-only fake client covering mixed
+// fleet, activity, and rollout states. No network requests or mutations.
+const params = new URLSearchParams(location.search);
+const dark = params.get('theme') === 'dark';
+const now = Date.now();
+const minute = 60_000, hour = 60 * minute;
+const serverVersion = 'v0.1.53';
+const commit = 'b'.repeat(40);
+const S = schemas;
+const agents = [
+  create(S.AgentSchema, { id: 1n, publicId: 'edge-fra-01', name: 'Frankfurt edge', enabled: true, connected: true, version: serverVersion, commit, negotiatedMaxConcurrentStreams: 256n, advertisedMaxConcurrentStreams: 256n, activeRequests: 12n, labels: { site: 'fra', 'p2pstream.io/agent-id': 'edge-fra-01' } }),
+  create(S.AgentSchema, { id: 2n, publicId: 'edge-ams-02', name: 'Amsterdam edge with a deliberately long display name for wrapping', enabled: true, connected: false, version: 'v0.1.50', commit: 'c'.repeat(40), lastDisconnectedAtUnixMillis: BigInt(now - 18 * minute) }),
+  create(S.AgentSchema, { id: 3n, publicId: 'home-lab', name: 'Home lab', enabled: true, connected: true, version: 'v0.1.51', commit: 'd'.repeat(40), negotiatedMaxConcurrentStreams: 64n, tunnelCapacityAdaptive: true, currentTunnelAdmissionLimit: 8n, latestStats: { tunnelCapacityAdaptive: true, tunnelStreamsInUse: 7n, tunnelAdmissionLimit: 8n, memoryPressure: 'soft', memoryUsageBytes: 900n * 1024n * 1024n, memoryLimitBytes: 1024n * 1024n * 1024n, memorySource: 'cgroup' } }),
+  create(S.AgentSchema, { id: 4n, publicId: 'retired-01', name: 'Retired box', enabled: false, connected: false, version: 'v0.1.40' }),
+];
+const uptime = (a, connected, pct, conn, drop, since) => create(S.AgentUptimeSummarySchema, { agentId: a.id, agentPublicId: a.publicId, agentName: a.name, enabled: a.enabled, connected, uptimePercent: pct, uptimeMillis: BigInt(Math.round(pct * 86400000)), downtimeMillis: BigInt(Math.round((1 - pct) * 86400000)), connectionCount: BigInt(conn), disconnectCount: BigInt(drop), currentUptimeMillis: connected ? BigInt(since) : 0n, currentDowntimeMillis: connected ? 0n : BigInt(since), lastConnectedAtUnixMillis: BigInt(now - 3 * hour), lastDisconnectedAtUnixMillis: BigInt(now - 18 * minute) });
+const sessions = [];
+let sid = 1;
+for (const [a, start, end] of [[agents[0], 50 * hour, 0], [agents[1], 6 * hour, 18 * minute], [agents[1], 30 * hour, 7 * hour], [agents[2], 2 * hour, 0], [agents[2], 9 * hour, 2.2 * hour]]) {
+  sessions.push(create(S.AgentConnectionSessionSchema, { id: BigInt(sid++), agentId: a.id, agentPublicId: a.publicId, agentName: a.name, connectedAtUnixMillis: BigInt(Math.round(now - start)), disconnectedAtUnixMillis: end ? BigInt(Math.round(now - end)) : 0n, durationMillis: BigInt(Math.round(start - end)), active: !end }));
+}
+const dashboard = create(S.GetDashboardResponseSchema, {
+  status: { version: serverVersion, commit, latestAgentStats: { memorySysMb: 48n, numGoroutine: 212n } },
+  generatedAtUnixMillis: BigInt(now),
+  retentionDays: 30n,
+  windows: [{ label: '1h', agentAvgMemoryMb: 44n }, { label: '24h', agentMaxMemoryMb: 71n, agentMaxGoroutines: 390n }],
+  agentUptimeSummaries: [uptime(agents[0], true, 0.9992, 4, 1, 50 * hour), uptime(agents[1], false, 0.814, 9, 9, 18 * minute), uptime(agents[2], true, 0.961, 6, 5, 2 * hour), uptime(agents[3], false, 0, 0, 0, 0)],
+  recentAgentConnections: sessions.reverse(),
+});
+const target = { version: serverVersion, commit, manifestSha256: 'e'.repeat(64), releaseSequence: 53n, minimumUpdaterVersion: 'v0.1.48' };
+const authority = { publicKey: new Uint8Array(32), keyId: 'a'.repeat(64), epoch: 3n };
+const overviewAgents = [
+  { agentId: 1n, agentPublicId: 'edge-fra-01', name: 'Frankfurt edge', connected: true, updaterEnrolled: true, updaterVersion: 'v0.1.52', updaterLastSeenAtUnixMillis: BigInt(now - 20_000), tunnelVersion: serverVersion, tunnelCommit: commit },
+  { agentId: 2n, agentPublicId: 'edge-ams-02', name: 'Amsterdam edge with a deliberately long display name for wrapping', connected: false, updaterEnrolled: true, updaterVersion: 'v0.1.50', updaterLastSeenAtUnixMillis: BigInt(now - 40 * minute), tunnelVersion: 'v0.1.50', tunnelCommit: 'c'.repeat(40), activeAssignmentId: 22n, cordoned: true },
+  { agentId: 3n, agentPublicId: 'home-lab', name: 'Home lab', connected: true, updaterEnrolled: true, updaterVersion: 'v0.1.52', updaterLastSeenAtUnixMillis: BigInt(now - 15_000), tunnelVersion: 'v0.1.51', tunnelCommit: 'd'.repeat(40), activeAssignmentId: 23n },
+  { agentId: 4n, agentPublicId: 'retired-01', name: 'Retired box', connected: true, updaterEnrolled: false, tunnelVersion: 'v0.1.40', tunnelCommit: 'f'.repeat(40) },
+];
+const mode = params.get('updates') || 'mixed';
+const campaigns = mode === 'empty' ? [] : [
+  create(S.AgentUpdateCampaignSchema, { id: 7n, name: 'Edge to v0.1.53', state: S.AgentUpdateCampaignState.RUNNING, generation: 4n, target, policy: { waveSize: 1n, maxUnavailable: 1n }, assignments: [
+    { id: 21n, agentPublicId: 'edge-fra-01', agentName: 'Frankfurt edge', state: S.AgentUpdateAssignmentState.SUCCEEDED, desiredAction: S.AgentUpdateDesiredAction.NONE, observedVersion: serverVersion, observedCommit: commit, updatedAtUnixMillis: BigInt(now - 30 * minute) },
+    { id: 23n, agentPublicId: 'home-lab', agentName: 'Home lab', state: S.AgentUpdateAssignmentState.HEALTHY_DWELL, desiredAction: S.AgentUpdateDesiredAction.ACTIVATE, freshTunnelAtUnixMillis: BigInt(now - minute), updatedAtUnixMillis: BigInt(now - minute) },
+  ] }),
+  create(S.AgentUpdateCampaignSchema, { id: 6n, name: 'Amsterdam canary', state: S.AgentUpdateCampaignState.CANCELLED, generation: 9n, target, policy: { waveSize: 1n, maxUnavailable: 1n }, assignments: [
+    { id: 22n, agentPublicId: 'edge-ams-02', agentName: 'Amsterdam edge with a deliberately long display name for wrapping', state: S.AgentUpdateAssignmentState.BLOCKED, cordoned: true, desiredAction: S.AgentUpdateDesiredAction.NONE, failureCode: 'tunnel_not_fresh', failureDetail: 'no fresh tunnel within 120s', updatedAtUnixMillis: BigInt(now - 2 * hour) },
+  ] }),
+  create(S.AgentUpdateCampaignSchema, { id: 5n, name: 'Spring rollout', state: S.AgentUpdateCampaignState.COMPLETED, generation: 12n, target: { version: 'v0.1.52' }, policy: { waveSize: 2n, maxUnavailable: 1n }, assignments: [
+    { id: 11n, agentPublicId: 'edge-fra-01', agentName: 'Frankfurt edge', state: S.AgentUpdateAssignmentState.SUCCEEDED, observedVersion: 'v0.1.52', updatedAtUnixMillis: BigInt(now - 9 * 24 * hour) },
+  ] }),
+];
+const client = {
+  getAgentAvailability: async ({ agentPublicId, windowLabel }) => create(S.GetAgentAvailabilityResponseSchema, {
+    agentPublicId, agentName: agents.find((a) => a.publicId === agentPublicId)?.name, windowLabel,
+    observedSinceUnixMillis: BigInt(now - 24 * hour), observedUntilUnixMillis: BigInt(now),
+    uptimePercent: 0.814, downtimeMillis: BigInt(4.5 * hour), disconnectCount: 2n, longestDowntimeMillis: BigInt(4 * hour), connected: false,
+    intervals: [{ connectedAtUnixMillis: BigInt(now - 24 * hour), disconnectedAtUnixMillis: BigInt(now - 7 * hour) }, { connectedAtUnixMillis: BigInt(now - 6 * hour), disconnectedAtUnixMillis: BigInt(now - 18 * minute) }],
+  }),
+  getAgentUpdateOverview: async () => create(S.GetAgentUpdateOverviewResponseSchema, { agents: overviewAgents, trustedTargets: [target], managementAuthority: authority }),
+  listAgentUpdateCampaigns: async () => ({ campaigns }),
+};
+const router = createRouter({ history: createWebHashHistory(), routes: [
+  { path: '/agent/updates', component: AgentUpdates },
+  { path: '/agent/:section(fleet|activity)?', component: AgentHealth },
+] });
+const app = createApp({ render: () => h(NConfigProvider, { theme: dark ? darkTheme : null }, { default: () => h(NMessageProvider, null, { default: () => h(NDialogProvider, null, { default: () => h('main', { style: 'padding: 24px 16px; max-width: 1280px; margin: 0 auto;' }, [h(RouterView)]) }) }) }) });
+document.documentElement.classList.toggle('dark', dark);
+document.body.style.background = 'var(--app-bg)';
+document.body.style.margin = '0';
+app.provide(keys.managementClientKey, client);
+app.provide(keys.dashboardKey, computed(() => dashboard));
+app.provide(keys.publicProxyConfigKey, computed(() => create(S.GetPublicProxyConfigResponseSchema, { agents })));
+app.provide(keys.isBusyKey, computed(() => false));
+app.provide(keys.runManagementActionKey, async () => true);
+app.use(router);
+await router.isReady();
+app.mount('#app');
+</script>

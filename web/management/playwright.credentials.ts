@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 
 const credentialNames = [
-  "PLAYWRIGHT_SETUP_TOKEN",
   "PLAYWRIGHT_AGENT_TOKEN",
   "PLAYWRIGHT_ADMIN_PASSWORD",
 ] as const;

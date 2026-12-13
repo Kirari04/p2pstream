@@ -26,6 +26,34 @@ import (
 	p2pstreamv1 "p2pstream/gen/proto/p2pstream/v1"
 )
 
+func TestExistingAndPinnedManagementRoots(t *testing.T) {
+	ca, _ := agentTestCA(t)
+	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Raw})
+	opts := Options{ManagementURL: "https://example.test", ManagementCAPEMBase64: base64.StdEncoding.EncodeToString(bundle)}
+	legacy, err := newManagementTrustStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected, err := x509.SystemCertPool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected.AddCert(ca)
+	if !legacy.roots.Load().Equal(expected) {
+		t.Fatal("existing deployment lost system or custom roots")
+	}
+	opts.PinManagementCA = true
+	pinned, err := newManagementTrustStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := x509.NewCertPool()
+	only.AddCert(ca)
+	if !pinned.roots.Load().Equal(only) {
+		t.Fatal("pinned deployment trusted extra roots")
+	}
+}
+
 func TestManagementTunnelURL(t *testing.T) {
 	tests := []struct {
 		name    string

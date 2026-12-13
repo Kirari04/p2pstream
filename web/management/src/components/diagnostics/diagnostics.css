@@ -1,0 +1,241 @@
+/*
+ * Shared diagnostics vocabulary: quiet bordered panels, hairline dividers,
+ * mono numerals, and semantic color only where it encodes state. Imported by
+ * the Diagnostics view and shared by its section components.
+ */
+
+.dx-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dx-muted {
+  color: var(--app-text-muted);
+}
+
+.dx-sr-only,
+.diagnostics-page .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.signal-dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  flex: none;
+  border-radius: 999px;
+  background: var(--app-text-muted);
+}
+
+.signal-success { background: var(--app-success); }
+.signal-warning { background: var(--app-warning); }
+.signal-error { background: var(--app-error); }
+.signal-neutral { background: var(--app-text-muted); }
+
+/* ---------- Panels and section headings ---------- */
+
+.dx-panel {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.875rem;
+  border: 1px solid var(--app-border);
+  border-radius: 6px;
+  background: var(--app-panel-muted);
+  padding: 1rem;
+}
+
+.dx-panel__heading,
+.dx-section-heading {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.dx-panel__heading > div,
+.dx-section-heading > div:first-child {
+  min-width: 0;
+}
+
+.dx-panel__heading h4 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.dx-panel__heading p {
+  max-width: 70ch;
+  margin: 0.125rem 0 0;
+  color: var(--app-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.dx-section-heading h2 {
+  margin: 0;
+  color: var(--app-text);
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.dx-section-heading p {
+  max-width: 70ch;
+  margin: 0.25rem 0 0;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.dx-panel__empty {
+  margin: 0;
+  color: var(--app-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.dx-link {
+  color: var(--app-accent);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.dx-link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- Fact strips ---------- */
+
+.dx-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem 0.875rem;
+  align-content: center;
+  margin: 0;
+  padding: 1rem 1.25rem;
+}
+
+.dx-facts > div {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 0.125rem;
+}
+
+.dx-facts > div + div {
+  border-left: 1px solid var(--app-border-subtle);
+  padding-left: 0.875rem;
+}
+
+.dx-facts > div:nth-child(4) {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.dx-facts dt {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.dx-facts dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--app-text);
+  font-family: var(--font-mono);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-facts small {
+  color: var(--app-text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.dx-fact--alarm dd,
+.dx-fact--alarm dt {
+  color: var(--app-error);
+}
+
+.dx-facts--quiet {
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  border-top: 1px solid var(--app-border-subtle);
+  padding: 0.875rem 0 0;
+}
+
+.dx-facts--quiet > div:nth-child(4) {
+  border-left: 1px solid var(--app-border-subtle);
+  padding-left: 0.875rem;
+}
+
+.dx-facts--quiet dd {
+  font-size: 1rem;
+}
+
+@media (max-width: 640px) {
+  .dx-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 1rem;
+  }
+
+  .dx-facts > div {
+    border-left: 0 !important;
+    padding-left: 0 !important;
+  }
+
+  .dx-facts > div:nth-child(even) {
+    border-left: 1px solid var(--app-border-subtle) !important;
+    padding-left: 0.875rem !important;
+  }
+}
+
+/* ---------- Status chips and hostile-value excerpts ---------- */
+
+.status-chip {
+  display: inline-flex;
+  min-width: 2.75rem;
+  height: 1.375rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid color-mix(in srgb, var(--chip-color) 45%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--chip-color) 12%, transparent);
+  color: var(--chip-color);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.tone-success { --chip-color: var(--app-success); }
+.tone-redirect { --chip-color: var(--app-accent); }
+.tone-client-error { --chip-color: var(--app-warning); }
+.tone-server-error { --chip-color: var(--app-error); }
+.tone-neutral { --chip-color: var(--app-text-muted); }
+
+.diagnostic-attacker-excerpt {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--app-text);
+  direction: ltr;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+}

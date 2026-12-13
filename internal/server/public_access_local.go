@@ -467,7 +467,7 @@ func handlePublicLocalFormLogin(
 	if err != nil {
 		return publicAccessPrincipal{}, publicProxyStageDone, err
 	}
-	expiresAt := time.Now().Add(provider.SessionDuration)
+	expiresAt := time.Now().UTC().Add(provider.SessionDuration)
 	if _, err := ctx.App.DB.DeleteStalePublicAccessSessions(ctx.Request.Context()); err != nil {
 		return publicAccessPrincipal{}, publicProxyStageDone, err
 	}

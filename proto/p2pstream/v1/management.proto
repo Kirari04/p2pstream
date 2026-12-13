@@ -5,6 +5,7 @@ package p2pstream.v1;
 enum UserRole {
   USER_ROLE_UNSPECIFIED = 0;
   USER_ROLE_ADMIN = 1;
+  USER_ROLE_VIEWER = 2;
 }
 
 enum ProxyState {
@@ -713,6 +714,7 @@ message PublicRouteTarget {
   PublicResponseBodyMode static_response_body_mode = 21;
   int64 static_response_template_id = 22;
   PublicRouteTargetHealth health = 23;
+  DirectDestinationPolicy destination_policy = 24;
 }
 
 message PublicListener {
@@ -843,6 +845,7 @@ message PublicAccessProvider {
   int64 local_auth_login_client_max_failures = 25;
   int64 local_auth_login_window_millis = 26;
   int64 local_auth_login_block_millis = 27;
+  DirectDestinationPolicy destination_policy = 28;
 }
 
 message PublicAccessUser {
@@ -1286,13 +1289,22 @@ message ManagementAccessToken {
   int64 last_used_at_unix_millis = 5;
   int64 created_at_unix_millis = 6;
   int64 updated_at_unix_millis = 7;
+  bool read_only = 8;
 }
 
 message CreateManagementAccessTokenRequest {
   string name = 1;
   bool enabled = 2;
   int64 expires_at_unix_millis = 3;
+  bool read_only = 4;
 }
+
+message SetManagementAccessTokenEnabledRequest {
+  int64 id = 1;
+  bool enabled = 2;
+}
+
+message SetManagementAccessTokenEnabledResponse {}
 
 message CreateManagementAccessTokenResponse {
   ManagementAccessToken access_token = 1;
@@ -1690,6 +1702,7 @@ message CreatePublicAccessProviderRequest {
   int64 local_auth_login_client_max_failures = 22;
   int64 local_auth_login_window_millis = 23;
   int64 local_auth_login_block_millis = 24;
+  DirectDestinationPolicy destination_policy = 25;
 }
 
 message CreatePublicAccessProviderResponse {
@@ -1724,6 +1737,7 @@ message UpdatePublicAccessProviderRequest {
   int64 local_auth_login_block_millis = 25;
   // Required to be true when updating a local authentication provider.
   bool local_auth_security_settings_present = 26;
+  DirectDestinationPolicy destination_policy = 27;
 }
 
 message UpdatePublicAccessProviderResponse {
@@ -3211,6 +3225,21 @@ message AgentUpdateCampaign {
   repeated AgentUpdateAssignment assignments = 7;
   int64 created_at_unix_millis = 8;
   int64 updated_at_unix_millis = 9;
+  AgentUpdateCampaignSummary summary = 10;
+}
+
+message AgentUpdateCampaignSummary {
+  int32 total = 1;
+  int32 succeeded = 2;
+  int32 in_flight = 3;
+  int32 failed = 4;
+  int32 cancelled = 5;
+  int32 cordoned = 6;
+  int32 recoverable = 7;
+  int32 retryable = 8;
+  int32 resume_blockers = 9;
+  int32 rollback_pending = 10;
+  int32 waiting_for_quorum = 11;
 }
 
 message AgentUpdateOverviewAgent {
@@ -3228,6 +3257,7 @@ message AgentUpdateOverviewAgent {
   string tunnel_version = 10;
   string tunnel_commit = 11;
   int64 updater_last_seen_at_unix_millis = 12;
+  int64 active_campaign_id = 13;
 }
 
 message GetAgentUpdateOverviewRequest {}
@@ -3287,6 +3317,10 @@ message ListAgentUpdateCampaignsRequest {
   string query = 3;
   // Restrict to these states; empty means all states. UNSPECIFIED is rejected.
   repeated AgentUpdateCampaignState states = 4;
+  // Return assignment counts instead of assignment rows.
+  bool summary_only = 5;
+  // Fetch one campaign by ID. When set, pagination and filters are ignored.
+  int64 campaign_id = 6;
 }
 message ListAgentUpdateCampaignsResponse {
   // Campaigns needing attention (running, paused, or still holding unfinished
@@ -3355,6 +3389,22 @@ message ReportAgentUpdateResponse {
   int64 retry_after_millis = 4;
 }
 
+// Applies only to direct proxy targets and forward-auth providers. Omit on
+// creation for unrestricted dialing. On update, omit to retain the policy or
+// send UNRESTRICTED to clear it.
+message DirectDestinationPolicy {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    MODE_UNRESTRICTED = 1;
+    MODE_PUBLIC_ONLY = 2;
+    MODE_ALLOWLIST = 3;
+  }
+  Mode mode = 1;
+  // ALLOWLIST requires 1–256 IPv4 or IPv6 addresses or CIDR ranges without
+  // zone identifiers. Readback returns sorted, unique, masked CIDR prefixes.
+  repeated string allowed_networks = 2;
+}
+
 service AgentManagementService {
   rpc ReportStats(AgentStatsRequest) returns (AgentStatsResponse) {}
   rpc GetManagementTlsRotation(GetManagementTlsRotationRequest) returns (GetManagementTlsRotationResponse) {}
@@ -3404,6 +3454,7 @@ service AgentManagementService {
   rpc ReportAgentUpdate(ReportAgentUpdateRequest) returns (ReportAgentUpdateResponse) {}
   rpc CreateManagementAccessToken(CreateManagementAccessTokenRequest) returns (CreateManagementAccessTokenResponse) {}
   rpc ListManagementAccessTokens(ListManagementAccessTokensRequest) returns (ListManagementAccessTokensResponse) {}
+  rpc SetManagementAccessTokenEnabled(SetManagementAccessTokenEnabledRequest) returns (SetManagementAccessTokenEnabledResponse) {}
   rpc DeleteManagementAccessToken(DeleteManagementAccessTokenRequest) returns (DeleteManagementAccessTokenResponse) {}
   rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse) {}
   rpc CreateEnvironment(CreateEnvironmentRequest) returns (CreateEnvironmentResponse) {}

@@ -177,6 +177,9 @@ const (
 	// AgentManagementServiceListManagementAccessTokensProcedure is the fully-qualified name of the
 	// AgentManagementService's ListManagementAccessTokens RPC.
 	AgentManagementServiceListManagementAccessTokensProcedure = "/p2pstream.v1.AgentManagementService/ListManagementAccessTokens"
+	// AgentManagementServiceSetManagementAccessTokenEnabledProcedure is the fully-qualified name of the
+	// AgentManagementService's SetManagementAccessTokenEnabled RPC.
+	AgentManagementServiceSetManagementAccessTokenEnabledProcedure = "/p2pstream.v1.AgentManagementService/SetManagementAccessTokenEnabled"
 	// AgentManagementServiceDeleteManagementAccessTokenProcedure is the fully-qualified name of the
 	// AgentManagementService's DeleteManagementAccessToken RPC.
 	AgentManagementServiceDeleteManagementAccessTokenProcedure = "/p2pstream.v1.AgentManagementService/DeleteManagementAccessToken"
@@ -427,6 +430,7 @@ type AgentManagementServiceClient interface {
 	ReportAgentUpdate(context.Context, *connect.Request[v1.ReportAgentUpdateRequest]) (*connect.Response[v1.ReportAgentUpdateResponse], error)
 	CreateManagementAccessToken(context.Context, *connect.Request[v1.CreateManagementAccessTokenRequest]) (*connect.Response[v1.CreateManagementAccessTokenResponse], error)
 	ListManagementAccessTokens(context.Context, *connect.Request[v1.ListManagementAccessTokensRequest]) (*connect.Response[v1.ListManagementAccessTokensResponse], error)
+	SetManagementAccessTokenEnabled(context.Context, *connect.Request[v1.SetManagementAccessTokenEnabledRequest]) (*connect.Response[v1.SetManagementAccessTokenEnabledResponse], error)
 	DeleteManagementAccessToken(context.Context, *connect.Request[v1.DeleteManagementAccessTokenRequest]) (*connect.Response[v1.DeleteManagementAccessTokenResponse], error)
 	ListEnvironments(context.Context, *connect.Request[v1.ListEnvironmentsRequest]) (*connect.Response[v1.ListEnvironmentsResponse], error)
 	CreateEnvironment(context.Context, *connect.Request[v1.CreateEnvironmentRequest]) (*connect.Response[v1.CreateEnvironmentResponse], error)
@@ -792,6 +796,12 @@ func NewAgentManagementServiceClient(httpClient connect.HTTPClient, baseURL stri
 			httpClient,
 			baseURL+AgentManagementServiceListManagementAccessTokensProcedure,
 			connect.WithSchema(agentManagementServiceMethods.ByName("ListManagementAccessTokens")),
+			connect.WithClientOptions(opts...),
+		),
+		setManagementAccessTokenEnabled: connect.NewClient[v1.SetManagementAccessTokenEnabledRequest, v1.SetManagementAccessTokenEnabledResponse](
+			httpClient,
+			baseURL+AgentManagementServiceSetManagementAccessTokenEnabledProcedure,
+			connect.WithSchema(agentManagementServiceMethods.ByName("SetManagementAccessTokenEnabled")),
 			connect.WithClientOptions(opts...),
 		),
 		deleteManagementAccessToken: connect.NewClient[v1.DeleteManagementAccessTokenRequest, v1.DeleteManagementAccessTokenResponse](
@@ -1243,6 +1253,7 @@ type agentManagementServiceClient struct {
 	reportAgentUpdate                    *connect.Client[v1.ReportAgentUpdateRequest, v1.ReportAgentUpdateResponse]
 	createManagementAccessToken          *connect.Client[v1.CreateManagementAccessTokenRequest, v1.CreateManagementAccessTokenResponse]
 	listManagementAccessTokens           *connect.Client[v1.ListManagementAccessTokensRequest, v1.ListManagementAccessTokensResponse]
+	setManagementAccessTokenEnabled      *connect.Client[v1.SetManagementAccessTokenEnabledRequest, v1.SetManagementAccessTokenEnabledResponse]
 	deleteManagementAccessToken          *connect.Client[v1.DeleteManagementAccessTokenRequest, v1.DeleteManagementAccessTokenResponse]
 	listEnvironments                     *connect.Client[v1.ListEnvironmentsRequest, v1.ListEnvironmentsResponse]
 	createEnvironment                    *connect.Client[v1.CreateEnvironmentRequest, v1.CreateEnvironmentResponse]
@@ -1563,6 +1574,12 @@ func (c *agentManagementServiceClient) CreateManagementAccessToken(ctx context.C
 // ListManagementAccessTokens calls p2pstream.v1.AgentManagementService.ListManagementAccessTokens.
 func (c *agentManagementServiceClient) ListManagementAccessTokens(ctx context.Context, req *connect.Request[v1.ListManagementAccessTokensRequest]) (*connect.Response[v1.ListManagementAccessTokensResponse], error) {
 	return c.listManagementAccessTokens.CallUnary(ctx, req)
+}
+
+// SetManagementAccessTokenEnabled calls
+// p2pstream.v1.AgentManagementService.SetManagementAccessTokenEnabled.
+func (c *agentManagementServiceClient) SetManagementAccessTokenEnabled(ctx context.Context, req *connect.Request[v1.SetManagementAccessTokenEnabledRequest]) (*connect.Response[v1.SetManagementAccessTokenEnabledResponse], error) {
+	return c.setManagementAccessTokenEnabled.CallUnary(ctx, req)
 }
 
 // DeleteManagementAccessToken calls
@@ -1962,6 +1979,7 @@ type AgentManagementServiceHandler interface {
 	ReportAgentUpdate(context.Context, *connect.Request[v1.ReportAgentUpdateRequest]) (*connect.Response[v1.ReportAgentUpdateResponse], error)
 	CreateManagementAccessToken(context.Context, *connect.Request[v1.CreateManagementAccessTokenRequest]) (*connect.Response[v1.CreateManagementAccessTokenResponse], error)
 	ListManagementAccessTokens(context.Context, *connect.Request[v1.ListManagementAccessTokensRequest]) (*connect.Response[v1.ListManagementAccessTokensResponse], error)
+	SetManagementAccessTokenEnabled(context.Context, *connect.Request[v1.SetManagementAccessTokenEnabledRequest]) (*connect.Response[v1.SetManagementAccessTokenEnabledResponse], error)
 	DeleteManagementAccessToken(context.Context, *connect.Request[v1.DeleteManagementAccessTokenRequest]) (*connect.Response[v1.DeleteManagementAccessTokenResponse], error)
 	ListEnvironments(context.Context, *connect.Request[v1.ListEnvironmentsRequest]) (*connect.Response[v1.ListEnvironmentsResponse], error)
 	CreateEnvironment(context.Context, *connect.Request[v1.CreateEnvironmentRequest]) (*connect.Response[v1.CreateEnvironmentResponse], error)
@@ -2323,6 +2341,12 @@ func NewAgentManagementServiceHandler(svc AgentManagementServiceHandler, opts ..
 		AgentManagementServiceListManagementAccessTokensProcedure,
 		svc.ListManagementAccessTokens,
 		connect.WithSchema(agentManagementServiceMethods.ByName("ListManagementAccessTokens")),
+		connect.WithHandlerOptions(opts...),
+	)
+	agentManagementServiceSetManagementAccessTokenEnabledHandler := connect.NewUnaryHandler(
+		AgentManagementServiceSetManagementAccessTokenEnabledProcedure,
+		svc.SetManagementAccessTokenEnabled,
+		connect.WithSchema(agentManagementServiceMethods.ByName("SetManagementAccessTokenEnabled")),
 		connect.WithHandlerOptions(opts...),
 	)
 	agentManagementServiceDeleteManagementAccessTokenHandler := connect.NewUnaryHandler(
@@ -2819,6 +2843,8 @@ func NewAgentManagementServiceHandler(svc AgentManagementServiceHandler, opts ..
 			agentManagementServiceCreateManagementAccessTokenHandler.ServeHTTP(w, r)
 		case AgentManagementServiceListManagementAccessTokensProcedure:
 			agentManagementServiceListManagementAccessTokensHandler.ServeHTTP(w, r)
+		case AgentManagementServiceSetManagementAccessTokenEnabledProcedure:
+			agentManagementServiceSetManagementAccessTokenEnabledHandler.ServeHTTP(w, r)
 		case AgentManagementServiceDeleteManagementAccessTokenProcedure:
 			agentManagementServiceDeleteManagementAccessTokenHandler.ServeHTTP(w, r)
 		case AgentManagementServiceListEnvironmentsProcedure:
@@ -3150,6 +3176,10 @@ func (UnimplementedAgentManagementServiceHandler) CreateManagementAccessToken(co
 
 func (UnimplementedAgentManagementServiceHandler) ListManagementAccessTokens(context.Context, *connect.Request[v1.ListManagementAccessTokensRequest]) (*connect.Response[v1.ListManagementAccessTokensResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("p2pstream.v1.AgentManagementService.ListManagementAccessTokens is not implemented"))
+}
+
+func (UnimplementedAgentManagementServiceHandler) SetManagementAccessTokenEnabled(context.Context, *connect.Request[v1.SetManagementAccessTokenEnabledRequest]) (*connect.Response[v1.SetManagementAccessTokenEnabledResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("p2pstream.v1.AgentManagementService.SetManagementAccessTokenEnabled is not implemented"))
 }
 
 func (UnimplementedAgentManagementServiceHandler) DeleteManagementAccessToken(context.Context, *connect.Request[v1.DeleteManagementAccessTokenRequest]) (*connect.Response[v1.DeleteManagementAccessTokenResponse], error) {

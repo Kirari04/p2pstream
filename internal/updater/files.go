@@ -220,7 +220,7 @@ func openRegularNoFollowAt(dir *os.File, name string, maximum int64) (*os.File, 
 	if dir == nil || !fixedBaseName(name) {
 		return nil, errors.New("invalid staged file location")
 	}
-	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func unlinkAtAndSync(dir *os.File, name string) error {
 // openRegularNoFollow rejects symlinks, devices, sockets, directories and
 // multiply-linked files before privileged activation consumes worker output.
 func openRegularNoFollow(path string, maximum int64) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

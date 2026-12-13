@@ -11,6 +11,7 @@ import (
 type directTransportKey struct {
 	RouteTargetID               int64
 	TargetOrigin                string
+	DestinationPolicy           string
 	TLSSkipVerify               bool
 	ResponseHeaderTimeoutMillis int64
 }
@@ -46,15 +47,13 @@ func (p *directTransportPool) publicRouteTargetTransport(target publicRouteTarge
 	key := directTransportKey{
 		RouteTargetID:               target.ID,
 		TargetOrigin:                routeTargetTransportOrigin(target),
+		DestinationPolicy:           target.DestinationPolicy.key,
 		TLSSkipVerify:               target.TLSSkipVerify,
 		ResponseHeaderTimeoutMillis: int64(timeout / time.Millisecond),
 	}
-	return p.getOrCreate(key, target.TLSSkipVerify, timeout)
-}
 
-func (p *directTransportPool) getOrCreate(key directTransportKey, tlsSkipVerify bool, timeout time.Duration) http.RoundTripper {
 	if p == nil {
-		return newDirectPooledHTTPTransport(tlsSkipVerify, timeout, defaultPublicMaxConnectionsPerTarget)
+		return newDirectPooledHTTPTransport(target.DestinationPolicy, target.TLSSkipVerify, timeout, defaultPublicMaxConnectionsPerTarget)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -62,7 +61,7 @@ func (p *directTransportPool) getOrCreate(key directTransportKey, tlsSkipVerify 
 		existing.lastUsed = time.Now()
 		return existing.transport
 	}
-	transport := newDirectPooledHTTPTransport(tlsSkipVerify, timeout, p.maxConnsPerHost)
+	transport := newDirectPooledHTTPTransport(target.DestinationPolicy, target.TLSSkipVerify, timeout, p.maxConnsPerHost)
 	if p.app != nil {
 		p.accountConnections(transport)
 	}
@@ -110,19 +109,21 @@ func (p *directTransportPool) reclaimOldestIdle() bool {
 
 const defaultPublicMaxConnectionsPerTarget = 0
 
-func newDirectPooledHTTPTransport(tlsSkipVerify bool, timeout time.Duration, configuredMaxConns ...int) *http.Transport {
+const directTransportMaxIdleConnections = 1024
+
+func newDirectPooledHTTPTransport(policy directDestinationPolicy, tlsSkipVerify bool, timeout time.Duration, maxConns int) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{}
 	}
 	transport := base.Clone()
+	policy.apply(transport)
 	transport.DisableKeepAlives = false
-	transport.MaxIdleConns = 1024
-	transport.MaxIdleConnsPerHost = 128
-	maxConns := defaultPublicMaxConnectionsPerTarget
-	if len(configuredMaxConns) > 0 && configuredMaxConns[0] > 0 {
-		maxConns = configuredMaxConns[0]
-	}
+	// Each pooled transport serves one route target origin, so a per-host cap
+	// below the transport total only forces reconnects when more clients than
+	// that cap are active: every surplus response closes its upstream socket.
+	transport.MaxIdleConns = directTransportMaxIdleConnections
+	transport.MaxIdleConnsPerHost = directTransportMaxIdleConnections
 	transport.MaxConnsPerHost = maxConns
 	if transport.IdleConnTimeout < 90*time.Second {
 		transport.IdleConnTimeout = 90 * time.Second

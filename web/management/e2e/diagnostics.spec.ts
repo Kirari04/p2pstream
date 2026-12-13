@@ -82,7 +82,7 @@ test("exposes window state and safely discloses exact public-request samples", a
       label === "1h" ? "true" : "false",
     );
   }
-  await expect(page.getByRole("heading", { name: "Choose an investigation lane", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where failures concentrate", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Loaded diagnostic sample limit" })).toHaveCount(0);
 
   const request24h = page.waitForRequest((request) => (
@@ -94,7 +94,7 @@ test("exposes window state and safely discloses exact public-request samples", a
   await expect(group.getByRole("button", { name: "24h", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(group.getByRole("button", { name: "1h", exact: true })).toHaveAttribute("aria-pressed", "false");
 
-  await page.getByRole("tab", { name: "Failure map", exact: true }).click();
+  await page.getByRole("navigation", { name: "Diagnostics sections" }).getByRole("link", { name: /^Failure map/ }).click();
   await expect(page).toHaveURL(/#\/monitor\/diagnostics\/failures$/);
 
   const dimension = page.getByRole("button", { name: new RegExp("direct_proxy_failed") });
@@ -135,4 +135,103 @@ test("exposes window state and safely discloses exact public-request samples", a
   }
   await expect(hostFull).toContainText("\\u{202E}");
   await expect(pathFull).toContainText("\\u{2066}");
+});
+
+test("leads the overview with the dominant failure and moves straight to its evidence", async ({ page }, testInfo) => {
+  const generatedAt = Date.now();
+  const sample = (overrides: Record<string, string>) => ({
+    occurredAtUnixMillis: String(generatedAt - 30_000),
+    method: "GET",
+    host: "api.example.net",
+    pathPrefix: "/v1/orders",
+    statusCode: "502",
+    errorKind: "agent_server_capacity",
+    listenerLabel: "public-https",
+    routeLabel: "api",
+    routeTargetLabel: "orders",
+    agentLabel: "edge-fra-02",
+    durationMs: "12",
+    requestBytes: "10",
+    responseBytes: "20",
+    ...overrides,
+  });
+  const dimension = (label: string, internalError: string) => ({
+    dimension: "DASHBOARD_PROXY_DIMENSION_ERROR_KIND",
+    id: "0",
+    label,
+    requests: internalError,
+    success: "0",
+    clientError: "0",
+    serverError: internalError,
+    internalError,
+    avgDurationMs: "12",
+    requestBytes: "0",
+    responseBytes: "0",
+  });
+
+  await page.route("**/p2pstream.v1.AgentManagementService/GetDashboardDiagnostics", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        label: "1h",
+        sinceUnixMillis: String(generatedAt - 3_600_000),
+        generatedAtUnixMillis: String(generatedAt),
+        outcome: {
+          label: "1h",
+          requests: "100",
+          success: "88",
+          clientError: "2",
+          serverError: "10",
+          nonSuccess: "12",
+          proxyFailure: "10",
+          avgDurationMs: "20",
+          maxDurationMs: "900",
+        },
+        statusCodes: [
+          { statusCode: "200", requests: "88", avgDurationMs: "20", responseBytes: "100" },
+          { statusCode: "502", requests: "10", serverError: "10", proxyFailure: "10", avgDurationMs: "12", responseBytes: "10" },
+        ],
+        errorKinds: [dimension("agent_server_capacity", "8"), dimension("upstream_dial_timeout", "2")],
+        problemListeners: [],
+        problemRoutes: [],
+        problemRouteTargets: [],
+        problemAgents: [],
+        recentSamples: [
+          sample({}),
+          sample({ errorKind: "upstream_dial_timeout", agentLabel: "edge-ams-01" }),
+          sample({ agentLabel: "edge-ams-01" }),
+        ],
+      }),
+    });
+  });
+
+  await authenticate(page, testInfo.project.use.baseURL as string);
+  await page.goto("/#/monitor/diagnostics/overview");
+
+  const scope = page.getByLabel("Snapshot scope");
+  await expect(scope.locator(".dx-scope__range")).not.toBeEmpty();
+  await expect(page.getByRole("button", { name: "1h", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(scope.getByRole("status")).toContainText(/Generated (just now|\d+s ago)/);
+
+  await expect(page.getByRole("heading", { name: "10 proxy failures", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Diagnostics sections" }).getByRole("link", { name: /^Failure map/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where failures concentrate", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Status Codes", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Inspect 2 matching samples", exact: true }).click();
+  await expect(page).toHaveURL(/#\/monitor\/diagnostics\/samples$/);
+  await expect(page.getByText("Exact filter · Error kinds", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 of 3 loaded samples", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Show all loaded samples", exact: true }).click();
+  await expect(page.getByText("3 loaded samples", { exact: true })).toBeVisible();
+  await expect(page.getByText("Error kinds in loaded samples", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /^View diagnostic sample from / }).first().click();
+  const drawer = page.getByRole("dialog", { name: "Diagnostic sample details" });
+  await drawer.getByRole("button", { name: "Filter samples by this agent", exact: true }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByText("Exact filter · Agents", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 of 3 loaded samples", { exact: true })).toBeVisible();
 });

@@ -146,8 +146,9 @@ class SetupServerTests(unittest.TestCase):
         env = self.dotenv()
         self.assertEqual(env['MANAGEMENT_PUBLIC_URL'], 'https://203.0.113.19:8081')
         self.assertEqual(env['P2PSTREAM_IMAGE'], 'ghcr.io/kirari04/p2pstream:latest')
-        self.assertRegex(env['MANAGEMENT_SETUP_TOKEN'], r'^[0-9a-f]{64}$')
-        self.assertIn(env['MANAGEMENT_SETUP_TOKEN'], result.stdout)
+        self.assertEqual(env['P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS'], '127.0.0.1')
+        self.assertNotIn('MANAGEMENT_SETUP_TOKEN', env)
+        self.assertIn('Open: https://localhost:8081', result.stdout)
         self.assertIn('does not verify', result.stdout)
         printed_directory = result.stdout.split('Deployment directory: ', 1)[1].splitlines()[0]
         self.assertEqual(Path(printed_directory).resolve(), self.destination)
@@ -342,7 +343,6 @@ class SetupServerTests(unittest.TestCase):
                 self.assertIn('retained', result.stderr)
                 self.assertIn('docker logs p2pstream', result.stderr)
                 self.assertIn('docker compose pull p2pstream && docker compose up -d p2pstream', result.stderr)
-                self.assertIn('MANAGEMENT_SETUP_TOKEN', result.stderr)
                 self.assertTrue((destination / '.env').exists())
                 calls = self.calls('docker')[before:]
                 self.assertFalse(any(word in c['args'] for c in calls for word in ('rm', 'down')))
@@ -350,16 +350,16 @@ class SetupServerTests(unittest.TestCase):
                     self.assertFalse(any('up' in c['args'] for c in calls))
         self.assertEqual(len(self.calls('sleep')), 29)
 
-    def test_fresh_tokens_differ_and_rerun_refuses_existing_install(self):
+    def test_project_names_differ_and_rerun_refuses_existing_install(self):
         result = self.run_setup('--host', 'example.com')
         self.assertEqual(result.returncode, 0, result.stderr)
-        first = self.dotenv()['MANAGEMENT_SETUP_TOKEN']
+        first = self.dotenv()['COMPOSE_PROJECT_NAME']
         result = self.run_setup('--host', 'example.com', '--directory', 'second')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(first, self.dotenv(self.root / 'second')['MANAGEMENT_SETUP_TOKEN'])
+        self.assertNotEqual(first, self.dotenv(self.root / 'second')['COMPOSE_PROJECT_NAME'])
         result = self.run_setup('--host', 'example.com')
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(first, self.dotenv()['MANAGEMENT_SETUP_TOKEN'])
+        self.assertEqual(first, self.dotenv()['COMPOSE_PROJECT_NAME'])
 
     def test_help_needs_no_docker_or_files(self):
         result = self.run_setup('--help')

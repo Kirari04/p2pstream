@@ -144,6 +144,8 @@ export function useDashboardRefresh({ currentUser, error, isBusy, isLoading }: D
     syncSelectedEnvironmentSelection();
   }
 
+  let dashboardRequest: AbortController | undefined;
+
   async function loadDashboard(options: { propagateError?: boolean } = {}) {
     if (isRefreshing.value) {
       if (options.propagateError && dashboardLoadDone) {
@@ -160,6 +162,8 @@ export function useDashboardRefresh({ currentUser, error, isBusy, isLoading }: D
     error.value = null;
     const loadEnvironmentId = selectedEnvironmentId.value;
     const loadBlockedReason = selectedEnvironmentBlocked.value;
+    const request = new AbortController();
+    dashboardRequest = request;
     try {
       if (loadBlockedReason) {
         clearDashboardState();
@@ -167,9 +171,10 @@ export function useDashboardRefresh({ currentUser, error, isBusy, isLoading }: D
         return;
       }
       const loadClient = selectedManagementClient.value;
+      const requestOptions = { signal: request.signal, timeoutMs: 15000 };
       const [dashboardResp, publicProxyResp] = await Promise.all([
-        loadClient.getDashboard({}),
-        loadClient.getPublicProxyConfig({}),
+        loadClient.getDashboard({}, requestOptions),
+        loadClient.getPublicProxyConfig({}, requestOptions),
       ]);
       if (loadEnvironmentId !== selectedEnvironmentId.value || loadBlockedReason !== selectedEnvironmentBlocked.value) {
         pendingDashboardReload.value = true;
@@ -185,6 +190,8 @@ export function useDashboardRefresh({ currentUser, error, isBusy, isLoading }: D
       }
       if (options.propagateError) throw err;
     } finally {
+      request.abort();
+      dashboardRequest = undefined;
       isRefreshing.value = false;
       const finish = finishDashboardLoad;
       finishDashboardLoad = null;
@@ -223,6 +230,7 @@ export function useDashboardRefresh({ currentUser, error, isBusy, isLoading }: D
   }
 
   watch([selectedEnvironmentId, selectedEnvironmentBlocked], () => {
+    dashboardRequest?.abort();
     syncSelectedEnvironmentSelection();
     if (!currentUser.value) return;
     clearDashboardState();

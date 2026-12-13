@@ -194,7 +194,7 @@ defineExpose({ openCreate, openEdit, close });
               <span class="agent-editor__label">Value</span>
               <NInput v-model:value="label.value" data-testid="agent-label-value" size="small" placeholder="home-lab" />
             </label>
-            <NButton type="error" secondary size="small" aria-label="Remove label" title="Remove label" class="agent-editor__remove" @click="removeLabel(index)">
+            <NButton secondary size="small" aria-label="Remove label" title="Remove label" class="agent-editor__remove" @click="removeLabel(index)">
               <template #icon><TrashIcon class="icon-sm" /></template>
               Remove
             </NButton>

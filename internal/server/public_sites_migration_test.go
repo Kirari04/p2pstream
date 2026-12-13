@@ -195,12 +195,18 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 		t.Fatal(err)
 	}
 	fallbackID, _ := fallbackResult.LastInsertId()
-	targetResult, err := database.ExecContext(ctx, `INSERT INTO public_route_targets (route_id, name, position, target_type, static_status_code, static_response_body, upstream_basic_auth_enabled, upstream_basic_auth_username, upstream_basic_auth_password) VALUES (?, 'fallback', 0, 'static', 200, 'ok', 1, 'service', 'secret-value')`, fallbackID)
+	targetResult, err := database.ExecContext(ctx, `INSERT INTO public_route_targets (route_id, name, position, target_type, static_status_code, static_response_body, upstream_basic_auth_enabled, upstream_basic_auth_username, upstream_basic_auth_password) VALUES (?, 'fallback', 0, 'static', 200, 'ok', 1, 'service', secret_seal('public_route_targets.upstream_basic_auth_password',1,'secret-value'))`, fallbackID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	targetID, _ := targetResult.LastInsertId()
-	if _, err := database.ExecContext(ctx, `INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive) VALUES (?, 0, 'Authorization', 'Bearer secret', 1)`, targetID); err != nil {
+	const policy = `{"mode":"MODE_ALLOWLIST","allowedNetworks":["10.20.0.0/16"]}`
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO public_route_targets (route_id, name, position, priority_group, url, destination_policy_json)
+		VALUES (?, 'direct', 1, 1, 'https://service.example.com', ?)`, fallbackID, policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO public_route_target_upstream_headers (target_id, position, name, value, sensitive) VALUES (?, 0, 'Authorization', secret_seal('public_route_target_upstream_headers.value',1,'Bearer secret'), 1)`, targetID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.ExecContext(ctx, `INSERT INTO public_route_target_response_headers (target_id, position, name, value) VALUES (?, 0, 'X-Migrated', 'yes')`, targetID); err != nil {
@@ -270,14 +276,24 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 	}
 	var copiedTargetID int64
 	var password string
-	if err := database.QueryRowContext(ctx, `SELECT id, upstream_basic_auth_password FROM public_route_targets WHERE route_id = ?`, copiedRouteID).Scan(&copiedTargetID, &password); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT id, upstream_basic_auth_password FROM public_route_targets WHERE route_id = ? AND position = 0`, copiedRouteID).Scan(&copiedTargetID, &password); err != nil {
 		t.Fatal(err)
 	}
-	if password != "secret-value" {
-		t.Fatalf("copied password = %q", password)
+	var copiedDirectID int64
+	if err := database.QueryRowContext(ctx, `
+		SELECT id FROM public_route_targets WHERE route_id = ? AND position = 1 AND destination_policy_json = ?`,
+		copiedRouteID, policy).Scan(&copiedDirectID); err != nil {
+		t.Fatalf("copied direct target lost its destination policy: %v", err)
 	}
-	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_route_target_upstream_headers WHERE target_id = ? AND value = 'Bearer secret' AND sensitive = 1`, copiedTargetID); got != 1 {
-		t.Fatalf("copied sensitive headers = %d", got)
+	if len(after.RouteTargets[copiedDirectID].DestinationPolicy.networks) != 1 {
+		t.Fatal("copied allowlist was not loaded into the active snapshot")
+	}
+	if password == "secret-value" || after.RouteTargets[copiedTargetID].UpstreamBasicAuth.Password != "secret-value" {
+		t.Fatal("copied password must remain encrypted at rest and decrypt in the active snapshot")
+	}
+	headers, err := database.ListPublicRouteTargetUpstreamHeadersByTarget(ctx, copiedTargetID)
+	if err != nil || len(headers) != 1 || headers[0].Sensitive != 1 || headers[0].Value != "Bearer secret" {
+		t.Fatalf("copied sensitive header missing: %v", err)
 	}
 	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_route_target_response_headers WHERE target_id = ? AND name = 'X-Migrated'`, copiedTargetID); got != 1 {
 		t.Fatalf("copied response headers = %d", got)
@@ -293,7 +309,7 @@ func TestPublicSiteMigrationApplyIsRevisionBoundAndCopiesProtectedConfiguration(
 	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_route_mappings`); got != 3 {
 		t.Fatalf("durable route mappings = %d", got)
 	}
-	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_target_mappings`); got != 2 {
+	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migration_target_mappings`); got != 4 {
 		t.Fatalf("durable target mappings = %d", got)
 	}
 	if got := countPublicSiteMigrationRows(t, database, `SELECT COUNT(*) FROM public_site_migrated_listeners WHERE listener_id = ?`, listenerID); got != 1 {

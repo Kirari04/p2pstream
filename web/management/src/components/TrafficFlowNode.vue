@@ -1,53 +1,31 @@
 <script setup lang="ts">
-import { computed, type Component } from "vue";
+import { computed } from "vue";
 import { Handle, Position } from "@vue-flow/core";
 import type { NodeProps } from "@vue-flow/core";
-import {
-  AppWindow,
-  Box,
-  CornerUpRight,
-  Crosshair,
-  Database,
-  Gauge,
-  Globe,
-  Plug,
-  Reply,
-  Server,
-  Shield,
-  Signpost,
-  Waves,
-} from "@lucide/vue";
-import type { TrafficNodeData, TrafficNodeKind } from "@/lib/trafficFlowModel";
+import type { TrafficNodeData } from "@/lib/trafficFlowModel";
 import { diagnosticExcerpt, diagnosticInspectionText } from "@/lib/diagnosticText";
 
 const props = defineProps<NodeProps<TrafficNodeData>>();
 
-// Neutral kind markers: the icon says what a node is, color stays reserved for live status.
-const kindIcons: Record<TrafficNodeKind, Component> = {
-  ingress: Globe,
-  listener: Plug,
-  waf: Shield,
-  "rate-limit": Gauge,
-  "traffic-shaper": Waves,
-  cache: Database,
-  route: Signpost,
-  site: AppWindow,
-  target: Crosshair,
-  redirect: CornerUpRight,
-  agent: Server,
-  upstream: Box,
-  response: Reply,
-};
-const kindIcon = computed(() => kindIcons[props.data.kind]);
+const numberFormat = new Intl.NumberFormat();
 
-const labelText = computed(() => diagnosticExcerpt(props.data.label || "—", 34).text);
-const labelExact = computed(() => diagnosticInspectionText(props.data.label || "—"));
-const subLabelText = computed(() => diagnosticExcerpt(props.data.subLabel || "—", 38).text);
-const subLabelExact = computed(() => diagnosticInspectionText(props.data.subLabel || "—"));
-const cacheStatusText = computed(() => diagnosticExcerpt(props.data.cacheStatus?.label || "—", 14).text);
-const agentStatusText = computed(() => diagnosticExcerpt(props.data.agentStatus?.label || "—", 18).text);
-const cacheStatusExact = computed(() => diagnosticInspectionText(props.data.cacheStatus?.label || "—"));
-const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agentStatus?.label || "—"));
+const labelText = computed(() => diagnosticExcerpt(props.data.label || "-", 34).text);
+const labelExact = computed(() => diagnosticInspectionText(props.data.label || "-"));
+const subLabelText = computed(() => diagnosticExcerpt(props.data.subLabel || "-", 38).text);
+const subLabelExact = computed(() => diagnosticInspectionText(props.data.subLabel || "-"));
+const cacheStatusText = computed(() => diagnosticExcerpt(props.data.cacheStatus?.label || "-", 14).text);
+const agentStatusText = computed(() => diagnosticExcerpt(props.data.agentStatus?.label || "-", 18).text);
+const cacheStatusExact = computed(() => diagnosticInspectionText(props.data.cacheStatus?.label || "-"));
+const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agentStatus?.label || "-"));
+
+const through = computed(() => props.data.traffic?.through ?? 0);
+const problems = computed(() => props.data.traffic?.problems ?? 0);
+const isIdle = computed(() => props.data.traffic !== undefined && through.value === 0 && problems.value === 0);
+const throughTitle = computed(() => `${numberFormat.format(through.value)} ${through.value === 1 ? "trace" : "traces"} reached this step`);
+const problemText = computed(() => `${numberFormat.format(problems.value)} ${problems.value === 1 ? "problem" : "problems"}`);
+const showCacheStatus = computed(() => props.data.kind === "cache" && Boolean(props.data.cacheStatus));
+const showAgentStatus = computed(() => props.data.kind === "agent" && Boolean(props.data.agentStatus));
+const hasFooter = computed(() => problems.value > 0 || showCacheStatus.value || showAgentStatus.value);
 </script>
 
 <template>
@@ -57,31 +35,51 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
       `traffic-flow-node-${data.kind}`,
       data.kind === 'cache' && data.cacheStatus ? `traffic-flow-node-cache-${data.cacheStatus.tone}` : '',
       data.editTargets.length ? 'traffic-flow-node-clickable' : '',
+      problems > 0 ? 'traffic-flow-node-problem' : '',
+      isIdle ? 'traffic-flow-node-idle' : '',
+      data.focused ? 'traffic-flow-node-focused' : '',
     ]"
   >
     <Handle type="target" :position="Position.Left" class="traffic-handle" />
-    <div class="node-title">
-      <component :is="kindIcon" class="node-kind-icon" :size="12" aria-hidden="true" />
+    <button
+      v-if="data.editTargets.length"
+      type="button"
+      class="node-edit"
+      :aria-label="`Edit ${labelExact}, ${subLabelExact}`"
+      :title="`Edit ${labelExact} · ${subLabelExact}`"
+    />
+    <div class="node-head">
       <bdi class="node-label" dir="ltr" :title="labelExact">{{ labelText }}</bdi>
+      <button
+        v-if="through > 0"
+        type="button"
+        class="node-count"
+        data-show-node-traces
+        :aria-label="`Show traces through ${labelExact}, ${subLabelExact}`"
+        :title="throughTitle"
+      >
+        {{ numberFormat.format(through) }}
+      </button>
     </div>
-    <span
-      v-if="data.kind === 'cache' && data.cacheStatus"
-      class="node-cache-badge"
-      :class="`node-cache-badge-${data.cacheStatus.tone}`"
-      :title="cacheStatusExact"
-    >
-      <bdi dir="ltr">{{ cacheStatusText }}</bdi>
-    </span>
-    <div class="node-meta">
-      <bdi class="node-sub-label" dir="ltr" :title="subLabelExact">{{ subLabelText }}</bdi>
+    <bdi class="node-sub-label" dir="ltr" :title="subLabelExact">{{ subLabelText }}</bdi>
+    <div v-if="hasFooter" class="node-foot">
+      <span v-if="problems > 0" class="node-problems">{{ problemText }}</span>
       <span
-        v-if="data.kind === 'agent' && data.agentStatus"
+        v-if="showAgentStatus && data.agentStatus"
         class="node-status"
         :class="`node-status-${data.agentStatus.state}`"
         :title="agentStatusExact"
       >
-        <span class="node-status-dot" />
+        <span class="node-status-dot" aria-hidden="true" />
         <bdi class="node-status-label" dir="ltr">{{ agentStatusText }}</bdi>
+      </span>
+      <span
+        v-if="showCacheStatus && data.cacheStatus"
+        class="node-cache-badge"
+        :class="`node-cache-badge-${data.cacheStatus.tone}`"
+        :title="cacheStatusExact"
+      >
+        <bdi dir="ltr">{{ cacheStatusText }}</bdi>
       </span>
     </div>
     <Handle type="source" :position="Position.Right" class="traffic-handle" />
@@ -91,15 +89,19 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
 <style scoped>
 .traffic-flow-node {
   position: relative;
+  display: flex;
   width: 152px;
   height: 58px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  overflow: hidden;
   border: 1px solid var(--app-border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--app-panel);
-  padding: 9px 12px;
+  padding: 5px 10px;
   color: var(--app-text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
-  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+  transition: border-color 160ms ease-out, background-color 160ms ease-out;
 }
 
 .traffic-flow-node-clickable {
@@ -107,31 +109,68 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
 }
 
 .traffic-flow-node-clickable:hover {
-  border-color: var(--app-accent);
-  background: var(--app-panel);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--app-accent) 20%, transparent);
+  border-color: var(--app-text-muted);
+  background: var(--app-hover);
 }
 
-/* Entry and exit points are quiet; status colors are reserved for live cache and agent state. */
-.traffic-flow-node-ingress,
-.traffic-flow-node-response {
+.node-edit {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.node-edit:focus-visible,
+.node-count:focus-visible {
+  outline: 2px solid var(--app-focus);
+  outline-offset: -2px;
+}
+
+/* Steps that no request in the window reached recede; text keeps AA contrast. */
+.traffic-flow-node-idle {
+  border-color: var(--app-border-subtle);
   background: var(--app-panel-muted);
+}
+
+.traffic-flow-node-idle .node-label {
+  color: var(--app-text-muted);
+  font-weight: 500;
+}
+
+.traffic-flow-node-problem {
+  border-color: var(--app-error);
+  box-shadow: inset 3px 0 0 var(--app-error);
+  padding-left: 12px;
+}
+
+.traffic-flow-node-focused {
+  outline: 2px solid var(--app-accent);
+  outline-offset: 2px;
 }
 
 .traffic-flow-node-cache-hit,
 .traffic-flow-node-cache-stored {
   border-color: var(--app-success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-success) 14%, transparent);
 }
 
 .traffic-flow-node-cache-miss,
 .traffic-flow-node-cache-lookup {
   border-color: var(--app-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-accent) 14%, transparent);
 }
 
-.traffic-flow-node-cache-bypass {
-  border-color: var(--app-text-muted);
+.node-head,
+.node-foot {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.node-foot {
+  align-items: center;
+  margin-top: 1px;
 }
 
 .node-label,
@@ -144,62 +183,65 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
   unicode-bidi: isolate;
 }
 
-.node-title {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 5px;
-}
-
-.node-kind-icon {
-  flex: 0 0 auto;
-  color: var(--app-text-muted);
-}
-
 .node-label {
-  font-size: 0.75rem;
+  flex: 1 1 auto;
+  font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.25;
 }
 
-.traffic-flow-node-cache .node-title {
-  padding-right: 56px;
+.node-count {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 3px;
+  background: var(--app-panel-muted);
+  padding: 2px 4px;
+  color: var(--app-accent);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 1.25;
 }
 
-.node-meta {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+.node-count:hover {
+  background: var(--app-accent-soft);
 }
 
 .node-sub-label {
-  flex: 1 1 auto;
+  display: block;
   color: var(--app-text-muted);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
+  line-height: 1.25;
+}
+
+.node-problems {
+  flex: 0 0 auto;
+  color: var(--app-error);
+  font-size: 0.65rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
   line-height: 1.2;
 }
 
 .node-status {
   display: inline-flex;
-  flex: 0 0 auto;
-  max-width: 76px;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   overflow: hidden;
-  border-radius: 6px;
-  padding: 1px 5px;
-  background: color-mix(in srgb, currentColor 12%, transparent);
-  font-size: 0.625rem;
+  font-size: 0.65rem;
   font-weight: 500;
   line-height: 1.2;
 }
 
 .node-status-dot {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   flex: 0 0 auto;
   border-radius: 999px;
   background: currentColor;
@@ -222,26 +264,18 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
   color: var(--app-warning);
 }
 
-.node-status-disabled {
-  color: var(--app-text-muted);
-}
-
+.node-status-disabled,
 .node-status-unknown {
   color: var(--app-text-muted);
 }
 
 .node-cache-badge {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  max-width: 54px;
+  min-width: 0;
   overflow: hidden;
-  border-radius: 6px;
-  padding: 1px 5px;
-  background: color-mix(in srgb, currentColor 12%, transparent);
   font-family: var(--font-mono);
-  font-size: 0.5625rem;
+  font-size: 0.625rem;
   font-weight: 600;
+  letter-spacing: 0.04em;
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -270,5 +304,11 @@ const agentStatusExact = computed(() => diagnosticInspectionText(props.data.agen
   background: transparent;
   opacity: 0;
   pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .traffic-flow-node {
+    transition: none;
+  }
 }
 </style>

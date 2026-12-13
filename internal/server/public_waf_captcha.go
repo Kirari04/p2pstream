@@ -19,7 +19,14 @@ import (
 	"time"
 )
 
+func setInterstitialHeaders(h http.Header) {
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+}
+
 type publicWafCookiePayload struct {
+	Binding         string `json:"binding"`
 	RuleID          int64  `json:"rule_id"`
 	ListenerID      int64  `json:"listener_id"`
 	RuleFingerprint string `json:"rule_fingerprint"`
@@ -154,20 +161,20 @@ func (a *App) servePublicWAFCaptchaVerifyWithSnapshot(snap *publicProxySnapshot,
 		http.Error(w, "invalid captcha submission", http.StatusBadRequest)
 		return publicWafDecision{Action: publicWafActionCaptcha, StatusCode: http.StatusBadRequest, ErrorKind: "waf_captcha_invalid_form", ChallengeKind: publicWafActionCaptcha}
 	}
-	ruleID, _ := strconv.ParseInt(r.Form.Get("rule_id"), 10, 64)
-	returnTo := sanitizeWAFReturnTo(r.Form.Get("return_to"))
+	ruleID, _ := strconv.ParseInt(r.PostForm.Get("rule_id"), 10, 64)
+	returnTo := sanitizeWAFReturnTo(r.PostForm.Get("return_to"))
 	now := time.Now()
-	challenge, ok := a.PublicWAF.verifyCaptchaChallenge(strings.TrimSpace(r.Form.Get("captcha_challenge")), now)
+	challenge, ok := a.PublicWAF.verifyCaptchaChallenge(strings.TrimSpace(r.PostForm.Get("captcha_challenge")), now)
 	if !ok || ruleID <= 0 || ruleID != challenge.RuleID || listenerID != challenge.ListenerID || returnTo != challenge.ReturnTo || publicWafChallengeRequestHost(r) != challenge.Host {
 		http.Error(w, "invalid captcha challenge", http.StatusBadRequest)
 		return publicWafDecision{Action: publicWafActionCaptcha, StatusCode: http.StatusBadRequest, ErrorKind: "waf_captcha_invalid_challenge", ChallengeKind: publicWafActionCaptcha}
 	}
-	token := strings.TrimSpace(r.Form.Get("cf-turnstile-response"))
+	token := strings.TrimSpace(r.PostForm.Get("cf-turnstile-response"))
 	if token == "" {
-		token = strings.TrimSpace(r.Form.Get("h-captcha-response"))
+		token = strings.TrimSpace(r.PostForm.Get("h-captcha-response"))
 	}
 	if token == "" {
-		token = strings.TrimSpace(r.Form.Get("g-recaptcha-response"))
+		token = strings.TrimSpace(r.PostForm.Get("g-recaptcha-response"))
 	}
 	decision, rule, provider, ok := a.wafRuleAndProviderFromSnapshot(snap, ruleID, listenerID)
 	if !ok {
@@ -211,12 +218,21 @@ func (a *App) servePublicWAFCaptchaVerifyWithSnapshot(snap *publicProxySnapshot,
 		return decision
 	}
 	defer release()
-	if err := a.PublicWAF.verifyCaptcha(provider, token, remoteIP); err != nil {
+	if err := a.PublicWAF.verifyCaptcha(provider, token, remoteIP, challenge.Host); err != nil {
 		decision.CaptchaChallengeToken = a.PublicWAF.signCaptchaChallenge(rule, decision.Listener, r, returnTo, now)
 		writeCaptchaChallenge(w, r, decision)
 		return decision
 	}
-	cookie := a.PublicWAF.signedRuleCookie(rule, decision.Listener, r, publicWafCaptchaCookieKind, "", rule.CaptchaPassTTL, now)
+	// Evaluate path, query and method key parts for the challenged request.
+	original := r.Clone(r.Context())
+	original.URL, _ = url.ParseRequestURI(challenge.ReturnTo)
+	if original.URL == nil {
+		http.Error(w, "invalid return path", http.StatusBadRequest)
+		decision.StatusCode = http.StatusBadRequest
+		return decision
+	}
+	original.Method = challenge.Method
+	cookie := a.PublicWAF.signedRuleCookie(rule, decision.Listener, original, publicWafCaptchaCookieKind, "", rule.CaptchaPassTTL, now)
 	http.SetCookie(w, cookie)
 	redirectTo := sanitizeWAFReturnTo(returnTo)
 	redirectTo = strings.ReplaceAll(redirectTo, `\`, "/")
@@ -263,7 +279,7 @@ func (a *App) wafRuleAndProviderFromSnapshot(snap *publicProxySnapshot, ruleID i
 	return decision, publicWafRuleConfig{}, publicWafCaptchaProviderConfig{}, false
 }
 
-func (w *publicWAF) verifyCaptcha(provider publicWafCaptchaProviderConfig, token string, remoteIP string) error {
+func (w *publicWAF) verifyCaptcha(provider publicWafCaptchaProviderConfig, token string, remoteIP string, expectedHost string) error {
 	if w == nil {
 		return errors.New("WAF is unavailable")
 	}
@@ -291,17 +307,21 @@ func (w *publicWAF) verifyCaptcha(provider publicWafCaptchaProviderConfig, token
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("captcha provider rejected verification")
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
 		return err
 	}
 	var payload struct {
-		Success bool `json:"success"`
+		Hostname string
+		Success  bool `json:"success"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return err
 	}
-	if !payload.Success {
+	if !payload.Success || expectedHost == "" || normalizeRequestHost(payload.Hostname) != normalizeRequestHost(expectedHost) {
 		return errors.New("captcha verification failed")
 	}
 	return nil
@@ -356,6 +376,7 @@ func writePublicWafResponse(w http.ResponseWriter, r *http.Request, decision pub
 }
 
 func writeCaptchaChallenge(w http.ResponseWriter, r *http.Request, decision publicWafDecision) {
+	setInterstitialHeaders(w.Header())
 	provider := decision.CaptchaProvider
 	status := decision.StatusCode
 	if status == 0 {
@@ -390,9 +411,9 @@ func writeCaptchaChallenge(w http.ResponseWriter, r *http.Request, decision publ
 	title := "Just a moment..."
 	pageBody := "Complete the verification below to continue."
 	referenceID := publicWafReferenceID(decision.Rule.ID)
-	if decision.Rule.CaptchaPageTemplateBody != "" {
+	if tmpl := decision.Rule.captchaPage; tmpl != nil {
 		var rendered bytes.Buffer
-		err := renderPublicHTMLTemplate(&rendered, decision.Rule.CaptchaPageTemplateBody, map[string]any{
+		err := tmpl.Execute(&rendered, map[string]any{
 			"captcha_element_html": htmltemplate.HTML(primaryHTML),
 			"host":                 host,
 			"rule_name":            decision.Rule.Name,
@@ -496,7 +517,7 @@ func (w *publicWAF) signCaptchaChallenge(rule publicWafRuleConfig, listener publ
 	body, _ := json.Marshal(payload)
 	encoded := base64.RawURLEncoding.EncodeToString(body)
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(encoded))
+	mac.Write([]byte("waf-challenge-v1:" + encoded))
 	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return encoded + "." + signature
 }
@@ -508,7 +529,7 @@ func (w *publicWAF) verifyCaptchaChallenge(value string, now time.Time) (publicW
 		return publicWafCaptchaChallengePayload{}, false
 	}
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(encoded))
+	mac.Write([]byte("waf-challenge-v1:" + encoded))
 	expected := mac.Sum(nil)
 	actual, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil || !hmac.Equal(expected, actual) {
@@ -545,10 +566,17 @@ func (w *publicWAF) validRuleCookieLocked(r *http.Request, rule publicWafRuleCon
 		return false
 	}
 	payload, ok := w.verifyCookieValueLocked(cookie.Value, now)
-	return ok && publicWafCookieMatchesRequest(payload, r, rule, listener, kind)
+	return ok && w.publicWafCookieMatchesRequest(payload, r, rule, listener, kind)
 }
 
-func publicWafCookieMatchesRequest(payload publicWafCookiePayload, r *http.Request, rule publicWafRuleConfig, listener publicListenerConfig, kind string) bool {
+func (w *publicWAF) cookieBinding(rule publicWafRuleConfig, listener publicListenerConfig, r *http.Request) string {
+	mac := hmac.New(sha256.New, w.loadCookieSecret())
+	mac.Write([]byte("waf-binding-v1:"))
+	_ = json.NewEncoder(mac).Encode(rule.keyValues(listener, r))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (w *publicWAF) publicWafCookieMatchesRequest(payload publicWafCookiePayload, r *http.Request, rule publicWafRuleConfig, listener publicListenerConfig, kind string) bool {
 	return rule.ID > 0 &&
 		listener.ID > 0 &&
 		rule.Fingerprint != "" &&
@@ -556,7 +584,7 @@ func publicWafCookieMatchesRequest(payload publicWafCookiePayload, r *http.Reque
 		payload.ListenerID == listener.ID &&
 		payload.RuleFingerprint == rule.Fingerprint &&
 		payload.Host == publicWafChallengeRequestHost(r) &&
-		payload.Kind == kind
+		payload.Binding == w.cookieBinding(rule, listener, r) && payload.Kind == kind
 }
 
 func publicWafCookieSecure(listener publicListenerConfig, r *http.Request) bool {
@@ -571,6 +599,7 @@ func (w *publicWAF) signedRuleCookie(rule publicWafRuleConfig, listener publicLi
 		ttl = defaultWafCaptchaPassTTL
 	}
 	payload := publicWafCookiePayload{
+		Binding:         w.cookieBinding(rule, listener, r),
 		RuleID:          rule.ID,
 		ListenerID:      listener.ID,
 		RuleFingerprint: rule.Fingerprint,
@@ -599,7 +628,7 @@ func (w *publicWAF) signCookieValue(payload publicWafCookiePayload) string {
 	body, _ := json.Marshal(payload)
 	encoded := base64.RawURLEncoding.EncodeToString(body)
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(encoded))
+	mac.Write([]byte("waf-cookie-v1:" + encoded))
 	signature := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return encoded + "." + signature
 }
@@ -611,7 +640,7 @@ func (w *publicWAF) verifyCookieValueLocked(value string, now time.Time) (public
 		return publicWafCookiePayload{}, false
 	}
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(encoded))
+	mac.Write([]byte("waf-cookie-v1:" + encoded))
 	expected := mac.Sum(nil)
 	actual, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil || !hmac.Equal(expected, actual) {
@@ -637,7 +666,7 @@ func (w *publicWAF) queueCookiePayloadLocked(r *http.Request, rule publicWafRule
 		return publicWafCookiePayload{}, false
 	}
 	payload, ok := w.verifyCookieValueLocked(cookie.Value, now)
-	if !ok || !publicWafCookieMatchesRequest(payload, r, rule, listener, publicWafQueueCookieKind) || payload.SessionID == "" {
+	if !ok || !w.publicWafCookieMatchesRequest(payload, r, rule, listener, publicWafQueueCookieKind) || payload.SessionID == "" {
 		return publicWafCookiePayload{}, false
 	}
 	return payload, true

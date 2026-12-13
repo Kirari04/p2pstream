@@ -274,7 +274,8 @@ func TestNullableEventIndexesUpgradeReopenAndRoundTrip(t *testing.T) {
 	before := nullableEventIndexRows(t, database)
 	fullSchema := readNormalizedSchema(t, database)
 	assertNullableEventIndexQueries(t, database)
-	if _, err := provider.UpTo(t.Context(), 21); err != nil {
+	// Apply all pending migrations so reopening below should be a no-op.
+	if _, err := provider.Up(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	assertNullableEventIndexes(t, database, true)

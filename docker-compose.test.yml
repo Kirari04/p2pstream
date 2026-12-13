@@ -31,7 +31,6 @@ services:
     environment:
       MANAGEMENT_PORT: "8081"
       MANAGEMENT_BIND_ADDRESS: "0.0.0.0"
-      MANAGEMENT_SETUP_TOKEN: "${SMOKE_SETUP_TOKEN:?Run scripts/run-docker-smoke.sh}"
       PORT: "8080"
       CONFIG_DIR: "/data"
       BOOTSTRAP_AGENT_ID: "docker-agent"
@@ -128,7 +127,6 @@ services:
     environment:
       MANAGEMENT_URL: "https://server:8081"
       MANAGEMENT_CA_FILE: "/data/certs/management/ca.crt.pem"
-      MANAGEMENT_SETUP_TOKEN: "${SMOKE_SETUP_TOKEN:?Run scripts/run-docker-smoke.sh}"
       PUBLIC_DEFAULT_URL: "http://server:8080"
       PUBLIC_AGENT_URL: "http://server:8089"
       PUBLIC_STATIC_URL: "http://server:8088"

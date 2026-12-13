@@ -687,6 +687,50 @@ func TestAgentUpdaterReenrollmentPreservesAuthorityCommandFloor(t *testing.T) {
 	}
 }
 
+func TestAgentUpdaterRepairDuringRolloutPreservesKeysAndCounters(t *testing.T) {
+	ctx := context.Background()
+	database := newServerTestDB(t)
+	agent := createAgentUpdateTestAgent(t, database, "fenced-updater-repair")
+	app := newAgentUpdateTestApp(t, database)
+	provider, bootstrap := newAgentUpdateTestBootstrap(t)
+	app.AgentUpdateBootstrap = provider
+	worker, _, _ := ed25519.GenerateKey(rand.Reader)
+	activator, _, _ := ed25519.GenerateKey(rand.Reader)
+	insertAgentUpdateIdentity(t, app, database, agent.ID, worker, activator)
+	_, assignmentID := insertAgentUpdateTestCampaign(t, database, agent.ID, "blocked", "none", true)
+	app.setAgentUpdateCordon(agent.ID)
+	if _, err := database.ExecContext(ctx, `UPDATE agent_updater_identities SET last_counter=5,last_command_sequence=7,last_root_action_counter=9 WHERE agent_id=?`, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := app.createAgentUpdaterEnrollmentToken(ctx, agent.ID, time.Minute, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacementWorker, _, _ := ed25519.GenerateKey(rand.Reader)
+	enroll := func(publicKey ed25519.PublicKey) error {
+		t.Helper()
+		_, err := app.EnrollAgentUpdater(ctx, connect.NewRequest(&p2pstreamv1.EnrollAgentUpdaterRequest{
+			Token: token, AgentPublicId: agent.PublicID, UpdaterPublicKey: publicKey,
+			ActivatorPublicKey: activator, Os: "linux", Arch: "amd64", UpdaterVersion: "v1.1.0",
+		}))
+		return err
+	}
+	if err := enroll(replacementWorker); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("changed worker identity was not rejected while the agent was fenced: %v", err)
+	}
+	if err := enroll(worker); err != nil {
+		t.Fatalf("same-identity repair failed: %v", err)
+	}
+	identity, err := agentUpdaterIdentityByAgentID(ctx, database, agent.ID)
+	if err != nil || identity.LastCounter != 5 || identity.LastCommandSequence != 7 || identity.LastRootActionCounter != 9 || identity.UpdaterVersion != "v1.1.0" {
+		t.Fatalf("same-identity repair changed replay floors or ignored the new version: %+v, %v", identity, err)
+	}
+	assertAgentUpdateAssignmentState(t, database, assignmentID, "blocked")
+	if !app.isAgentUpdateCordoned(agent.ID) {
+		t.Fatal("repair released the routing fence before rollback")
+	}
+}
+
 func aCampaignByID(ctx context.Context, app *App, id int64) (agentUpdateCampaignRow, error) {
 	var campaign agentUpdateCampaignRow
 	err := app.DB.QueryRowContext(ctx, `SELECT id,name,state,generation,target_version,target_commit,manifest_sha256,release_sequence,security_epoch,minimum_updater_version,minimum_tunnel_protocol,maximum_tunnel_protocol,artifacts_json,max_unavailable,minimum_eligible_agents_per_route,canary_count,wave_size,healthy_dwell_millis,created_by_user_id,created_at,updated_at,completed_at FROM agent_update_campaigns WHERE id=?`, id).Scan(&campaign.ID, &campaign.Name, &campaign.State, &campaign.Generation, &campaign.TargetVersion, &campaign.TargetCommit, &campaign.ManifestSha256, &campaign.ReleaseSequence, &campaign.SecurityEpoch, &campaign.MinimumUpdaterVersion, &campaign.MinimumTunnelProtocol, &campaign.MaximumTunnelProtocol, &campaign.ArtifactsJson, &campaign.MaxUnavailable, &campaign.MinimumEligibleAgentsPerRoute, &campaign.CanaryCount, &campaign.WaveSize, &campaign.HealthyDwellMillis, &campaign.CreatedByUserID, &campaign.CreatedAt, &campaign.UpdatedAt, &campaign.CompletedAt)

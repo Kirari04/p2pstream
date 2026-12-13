@@ -55,9 +55,17 @@ test("shows IDN Site hostnames in Unicode while retaining ASCII DNS values", asy
     "title",
     "xn--zribadi-n2a.example",
   );
-  await expect(row.locator(".site-table__alias bdi")).toHaveText(
-    "züribadi.example",
-  );
+  // The canonical hostname is not repeated as an alias in the directory row;
+  // every claimed hostname is listed in the row's disclosure.
+  await expect(row.locator(".site-table__alias")).toHaveCount(0);
+  await row
+    .getByRole("button", {
+      name: "Show hostnames and checks for site idn-site-e2e",
+    })
+    .click();
+  const claimedHost = row.locator(".site-detail__host bdi");
+  await expect(claimedHost).toHaveText("züribadi.example");
+  await expect(claimedHost).toHaveAttribute("title", "xn--zribadi-n2a.example");
 
   await row.getByRole("button", { name: "Edit site idn-site-e2e" }).click();
   workspace = page.getByRole("dialog", { name: "Site workspace" });

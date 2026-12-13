@@ -382,3 +382,80 @@ func TestAggregateSendShutdownRacesAcceptedWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateSendReusesBoundedFullSizeFrames(t *testing.T) {
+	s, stream, conn := ownedSendFixture(t, streamEstablished)
+	s.config.ConnectionWriteTimeout = 5 * time.Second
+	close(conn.releaseFirst) // physical writes complete immediately
+	go s.send()
+	payload := bytes.Repeat([]byte{0xa5}, int(AggregateMaxDataFrameSize))
+	for i := 0; i < 4*aggregateSendSlots; i++ {
+		// Vary every payload so a stale reused backing would be detected.
+		payload[0], payload[len(payload)-1] = byte(i), byte(i)
+		if n, err := stream.Write(payload[:len(payload)-i]); n != len(payload)-i || err != nil {
+			t.Fatalf("bulk write %d = %d,%v", i, n, err)
+		}
+		// Return the consumed credit so the fixed fixture window is not exhausted.
+		atomic.StoreUint32(&stream.sendWindow, initialStreamWindow)
+		s.aggregate.mu.Lock()
+		s.aggregate.sendWindow = s.config.InitialSessionWindowSize
+		stream.allocationSendWindow = s.config.InitialStreamAllocationWindowSize
+		s.aggregate.mu.Unlock()
+	}
+	retained := len(s.aggregate.sendFrames)
+	if retained == 0 || retained > aggregateSendSlots {
+		t.Fatalf("retained full-size frames = %d, want 1..%d", retained, aggregateSendSlots)
+	}
+	// Completed serial writes hand one backing back and forth.
+	if retained != 1 {
+		t.Fatalf("serial bulk writes retained %d backings, want one reused backing", retained)
+	}
+	conn.mu.Lock()
+	frames := append([][]byte(nil), conn.writes...)
+	conn.mu.Unlock()
+	if len(frames) != 4*aggregateSendSlots {
+		t.Fatalf("wire frames = %d", len(frames))
+	}
+	for i, frame := range frames {
+		want := len(payload) - i
+		body := frame[headerSize:]
+		if header(frame).MsgType() != typeData || int(header(frame).Length()) != want || len(body) != want {
+			t.Fatalf("frame %d: type=%d length=%d body=%d want=%d", i, header(frame).MsgType(), header(frame).Length(), len(body), want)
+		}
+		if body[0] != byte(i) || (i == 0 && body[len(body)-1] != 0) {
+			t.Fatalf("frame %d carries stale reused bytes", i)
+		}
+		for _, value := range body[1 : len(body)-1] {
+			if value != 0xa5 {
+				t.Fatalf("frame %d payload corrupted by reuse", i)
+			}
+		}
+	}
+	s.Close()
+	if len(s.aggregate.sendFrames) != 0 || len(s.aggregate.sendSlots) != 0 {
+		t.Fatal("shutdown retained idle frame backings")
+	}
+}
+
+func TestAggregateSendSmallFramesStayExactAndUnretained(t *testing.T) {
+	s, stream, conn := ownedSendFixture(t, streamEstablished)
+	s.config.ConnectionWriteTimeout = 5 * time.Second
+	close(conn.releaseFirst)
+	go s.send()
+	small := make([]byte, aggregateSendFrameReuseThreshold-1)
+	for i := 0; i < 2*aggregateSendSlots; i++ {
+		if n, err := stream.Write(small); n != len(small) || err != nil {
+			t.Fatalf("small write %d = %d,%v", i, n, err)
+		}
+	}
+	if retained := len(s.aggregate.sendFrames); retained != 0 {
+		t.Fatalf("small sends retained %d full-size backings", retained)
+	}
+	if frame := s.aggregate.takeSendFrame(headerSize + len(small)); cap(frame) != headerSize+len(small) {
+		t.Fatalf("small frame capacity = %d, want exact %d", cap(frame), headerSize+len(small))
+	}
+	if frame := s.aggregate.takeSendFrame(aggregateSendFrameCapacity + 1); cap(frame) == aggregateSendFrameCapacity {
+		t.Fatal("oversized frame used a pooled capacity")
+	}
+	s.Close()
+}

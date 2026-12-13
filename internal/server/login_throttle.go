@@ -2,6 +2,7 @@ package server
 
 import (
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -124,18 +125,14 @@ func reserveLoginThrottleAttemptWithPolicy(
 	policy loginThrottlePolicy,
 ) (*loginThrottleReservation, bool) {
 	policy = normalizedLoginThrottlePolicy(policy)
-	if !usernameThrottle.tryReserveWithPolicy(usernameKey, now, policy.UsernameMaxFailures, policy.Window) {
-		return nil, false
-	}
-	if usernameThrottle != nil && clientThrottle == usernameThrottle {
-		return &loginThrottleReservation{
-			usernameThrottle: usernameThrottle,
-			usernameKey:      usernameKey,
-			policy:           policy,
-		}, true
+	if usernameThrottle == clientThrottle {
+		clientThrottle = nil
 	}
 	if !clientThrottle.tryReserveWithPolicy(clientKey, now, policy.ClientMaxFailures, policy.Window) {
-		usernameThrottle.releaseReservation(usernameKey)
+		return nil, false
+	}
+	if !usernameThrottle.tryReserveWithPolicy(usernameKey, now, policy.UsernameMaxFailures, policy.Window) {
+		clientThrottle.releaseReservation(clientKey)
 		return nil, false
 	}
 	return &loginThrottleReservation{
@@ -177,7 +174,6 @@ func (t *loginThrottle) tryReserveWithPolicy(key string, now time.Time, maxFailu
 		entry = nil
 	}
 	if entry == nil {
-		t.pruneLocked(now)
 		if len(t.entries) >= t.maxEntries && !t.evictOldestUnlockedEntryLocked(now) {
 			return false
 		}
@@ -250,7 +246,6 @@ func (t *loginThrottle) recordReservedFailureWithPolicy(key string, now time.Tim
 	defer t.mu.Unlock()
 	entry := t.entries[key]
 	if entry == nil {
-		t.pruneLocked(now)
 		if len(t.entries) >= t.maxEntries && !t.evictOldestUnlockedEntryLocked(now) {
 			return
 		}
@@ -320,7 +315,6 @@ func (t *loginThrottle) recordFailureWithPolicy(key string, now time.Time, maxFa
 	defer t.mu.Unlock()
 	entry := t.entries[key]
 	if entry == nil || (!loginThrottleEntryBlocked(entry, now) && loginThrottleEntryExpired(entry, now)) {
-		t.pruneLocked(now)
 		if len(t.entries) >= t.maxEntries {
 			if !t.evictOldestUnlockedEntryLocked(now) {
 				return
@@ -336,40 +330,37 @@ func (t *loginThrottle) recordFailureWithPolicy(key string, now time.Time, maxFa
 	}
 }
 
-func (t *loginThrottle) pruneLocked(now time.Time) {
-	for key, entry := range t.entries {
-		if entry == nil || (entry.inFlight == 0 && !loginThrottleEntryBlocked(entry, now) && loginThrottleEntryExpired(entry, now)) {
-			delete(t.entries, key)
-		}
-	}
-}
-
+// Inspect a bounded sample. Prefer idle unlocked entries, but let a
+// clean client reserve a slot even if the table consists of blocked keys.
 func (t *loginThrottle) evictOldestUnlockedEntryLocked(now time.Time) bool {
-	var oldestKey string
-	var oldestStart time.Time
+	var oldest, blocked string
+	sampled := 0
 	for key, entry := range t.entries {
-		// recordFailure prunes before eviction; keep these checks defensive for callers that do not.
-		if entry == nil {
-			delete(t.entries, key)
-			return true
+		if sampled == 32 {
+			break
 		}
-		if entry.inFlight == 0 && !loginThrottleEntryBlocked(entry, now) && loginThrottleEntryExpired(entry, now) {
-			delete(t.entries, key)
-			return true
-		}
-		if loginThrottleEntryBlocked(entry, now) || entry.inFlight > 0 {
+		sampled++
+		if entry.inFlight > 0 {
 			continue
 		}
-		if oldestKey == "" || entry.windowStart.Before(oldestStart) {
-			oldestKey = key
-			oldestStart = entry.windowStart
+		if loginThrottleEntryBlocked(entry, now) {
+			if blocked == "" || entry.blockedUntil.Before(t.entries[blocked].blockedUntil) {
+				blocked = key
+			}
+			continue
+		}
+		if oldest == "" || entry.windowStart.Before(t.entries[oldest].windowStart) {
+			oldest = key
 		}
 	}
-	if oldestKey != "" {
-		delete(t.entries, oldestKey)
-		return true
+	if oldest == "" {
+		oldest = blocked
 	}
-	return false
+	if oldest == "" {
+		return false
+	}
+	delete(t.entries, oldest)
+	return true
 }
 
 func loginThrottleEntryBlocked(entry *loginThrottleEntry, now time.Time) bool {
@@ -408,6 +399,13 @@ func loginThrottlePeer(peerAddr string) string {
 	host := strings.TrimSpace(peerAddr)
 	if splitHost, _, err := net.SplitHostPort(host); err == nil {
 		host = splitHost
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.Is6() {
+			return netip.PrefixFrom(addr, 64).Masked().String()
+		}
+		return addr.String()
 	}
 	if host == "" {
 		host = "unknown"

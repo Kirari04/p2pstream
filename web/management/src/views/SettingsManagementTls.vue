@@ -9,7 +9,7 @@ import ManagementTlsCertificateCard from "@/components/management-tls/Management
 import PageHeader from "@/components/ui/PageHeader.vue";
 import { useManagementTlsRotation } from "@/composables/useManagementTlsRotation";
 import { ManagementTlsRotationPhase } from "@/gen/proto/p2pstream/v1/management_pb";
-import { DEFAULT_LOCAL_INSTALLER_PATH } from "@/lib/agentSetupSnippets";
+import { linuxRepairTrustSnippet } from "@/lib/agentSetupSnippets";
 import { managementTlsPhaseLabel, managementTlsRotationStep, managementTlsRotationSteps } from "@/lib/managementTlsPresentation";
 
 const router = useRouter();
@@ -25,17 +25,9 @@ const showFleet = computed(() => !rotationInProgress.value && Boolean(rotation.v
 const repairCommand = computed(() => {
   const pem = rotation.value?.repairCaBundlePem ?? "";
   if (!pem) return "";
-  return repairCommandFor(btoa(pem));
+  return linuxRepairTrustSnippet(btoa(pem));
 });
-const repairCommandPreview = computed(() => {
-  const pem = rotation.value?.repairCaBundlePem ?? "";
-  if (!pem) return "";
-  return repairCommandFor(`${btoa(pem).slice(0, 16)}…`);
-});
-
-function repairCommandFor(encodedCaBundle: string): string {
-  return `sudo env P2PSTREAM_REPAIR_TRUST=true MANAGEMENT_CA_PEM_BASE64='${encodedCaBundle}' bash '${DEFAULT_LOCAL_INSTALLER_PATH}'`;
-}
+const repairCommandPreview = computed(() => repairCommand.value.slice(0, 76) + "…");
 
 function openRotation() {
   void router.push("/settings/management-tls/rotation");
@@ -120,7 +112,7 @@ async function copyRepairCommand() {
       <div class="layout-grid space-2xs">
         <p class="copy-xs label-case letter-wide muted-text">Recovery</p>
         <h3 class="copy-md weight-semibold">Repair an agent that cannot reconnect</h3>
-        <p class="copy-sm muted-text">Run this on a current compatible installation to restore management trust. For an incompatible or damaged agent, rerun its full install command from the Agents page so the identity and token are installed again.</p>
+        <p class="copy-sm muted-text">This command downloads the latest release installer and verifies its checksum. Run it on a current compatible installation to restore management trust. For an incompatible or damaged agent, rerun its full install command from the Agents page so the identity and token are installed again.</p>
       </div>
       <div class="repair-bar">
         <code class="repair-bar__preview" :title="repairCommandPreview">{{ repairCommandPreview }}</code>

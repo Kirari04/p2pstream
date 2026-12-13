@@ -140,7 +140,7 @@ function valuePlaceholder(condition: PolicyMatchConditionForm): string {
         <template #icon><PlusIcon class="icon-sm" /></template>
         Group
       </NButton>
-      <NButton v-if="!root" type="error" secondary size="small" attr-type="button" aria-label="Remove group" title="Remove group" @click="emit('remove')">
+      <NButton v-if="!root" secondary size="small" attr-type="button" aria-label="Remove group" title="Remove group" @click="emit('remove')">
         <template #icon><TrashIcon class="icon-sm" /></template>
         Remove
       </NButton>
@@ -183,7 +183,7 @@ function valuePlaceholder(condition: PolicyMatchConditionForm): string {
         <NCheckbox v-model:checked="condition.negated" class="negate-toggle small condition-negate">
           Not
         </NCheckbox>
-        <NButton type="error" secondary size="small" attr-type="button" class="condition-remove" aria-label="Remove condition" title="Remove condition" @click="removeCondition(group, index)">
+        <NButton secondary size="small" attr-type="button" class="condition-remove" aria-label="Remove condition" title="Remove condition" @click="removeCondition(group, index)">
           <template #icon><TrashIcon class="icon-sm" /></template>
           Remove
         </NButton>
