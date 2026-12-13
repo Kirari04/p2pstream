@@ -98,30 +98,13 @@ func NewManagementTLSRuntime(cfg *config.Config, database *db.DB, tlsConfig *tls
 		ActiveKeyFile:    keyFile,
 		ActiveCAPEM:      strings.TrimSpace(cfg.ManagementCAPEM),
 	}
-	var persistedFields map[string]json.RawMessage
-	loadedFromDisk := false
 	if raw, err := os.ReadFile(runtime.stateFile); err == nil {
-		if err := json.Unmarshal(raw, &runtime.state); err != nil {
-			return nil, fmt.Errorf("parse management TLS rotation state: %w", err)
-		}
-		if err := json.Unmarshal(raw, &persistedFields); err != nil {
-			return nil, fmt.Errorf("parse management TLS rotation state fields: %w", err)
-		}
-		loadedFromDisk = true
-		if runtime.state.ActiveGeneration == 0 {
-			return nil, errors.New("invalid management TLS rotation state: active generation is zero")
+		if err := parseManagementTLSRotationState(raw, &runtime.state); err != nil {
+			return nil, err
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read management TLS rotation state: %w", err)
-	}
-	if loadedFromDisk && runtime.state.Phase == "distributing" && runtime.state.StagedGeneration == 0 {
-		return nil, errors.New("unsupported management TLS rotation state: distributing state has no staged generation")
-	}
-	if loadedFromDisk && runtime.state.Phase == "idle" && runtime.state.ActiveGeneration > 1 && !runtime.state.TrustManaged &&
-		strings.TrimSpace(runtime.state.ActiveCAPEM) != "" && persistedFields["trust_managed"] == nil {
-		return nil, errors.New("unsupported management TLS rotation state: idle state lacks managed trust metadata")
-	}
-	if err := validateManagementTLSRotationState(runtime.state); err != nil {
+	} else if err := validateManagementTLSRotationState(runtime.state); err != nil {
 		return nil, fmt.Errorf("validate management TLS rotation state: %w", err)
 	}
 	active, err := tls.LoadX509KeyPair(runtime.state.ActiveCertFile, runtime.state.ActiveKeyFile)
@@ -139,6 +122,32 @@ func NewManagementTLSRuntime(cfg *config.Config, database *db.DB, tlsConfig *tls
 		return cert, nil
 	}
 	return runtime, nil
+}
+
+// Startup and offline verification must agree on which generations can be loaded.
+func parseManagementTLSRotationState(raw []byte, state *managementTLSRotationDiskState) error {
+	if err := json.Unmarshal(raw, state); err != nil {
+		return fmt.Errorf("parse management TLS rotation state: %w", err)
+	}
+	if state.ActiveGeneration == 0 {
+		return errors.New("invalid management TLS rotation state: active generation is zero")
+	}
+	if state.Phase == "distributing" && state.StagedGeneration == 0 {
+		return errors.New("unsupported management TLS rotation state: distributing state has no staged generation")
+	}
+	if state.Phase == "idle" && state.ActiveGeneration > 1 && !state.TrustManaged && strings.TrimSpace(state.ActiveCAPEM) != "" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return err
+		}
+		if fields["trust_managed"] == nil {
+			return errors.New("unsupported management TLS rotation state: idle state lacks managed trust metadata")
+		}
+	}
+	if err := validateManagementTLSRotationState(*state); err != nil {
+		return fmt.Errorf("validate management TLS rotation state: %w", err)
+	}
+	return nil
 }
 
 func validateManagementTLSRotationState(state managementTLSRotationDiskState) error {

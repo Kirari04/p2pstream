@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"p2pstream/internal/releaseversion"
@@ -55,6 +56,10 @@ func dockerTimeout(timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	// Compose runs as a CLI plugin. Cancel the plugin with its parent so a
+	// timed-out replacement cannot continue alongside rollback.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	data, err := cmd.Output()
 	if err != nil {
@@ -201,8 +206,9 @@ func (d deployment) healthCheckBefore(end time.Time, held bool, host string) err
 	return readinessFailure
 }
 
-func (d deployment) checkImage() error {
-	version, err := docker("image", "inspect", "-f", `{{index .Config.Labels "org.opencontainers.image.version"}}`, d.Image)
+func (d deployment) checkImage() error { return d.checkImageBefore(time.Time{}) }
+func (d deployment) checkImageBefore(deadline time.Time) error {
+	version, err := dockerTimeout(remaining(deadline), "image", "inspect", "-f", `{{index .Config.Labels "org.opencontainers.image.version"}}`, d.Image)
 	if err != nil || version != d.Version {
 		return errors.New("local image missing or version mismatch")
 	}
@@ -211,8 +217,9 @@ func (d deployment) checkImage() error {
 
 // Only switch between updater builds that agree on the journal they write.
 // Both the helper and its rollback target must still be able to read it.
-func (d deployment) checkSchema() error {
-	schema, err := docker("image", "inspect", "-f", `{{index .Config.Labels "io.p2pstream.updater.schema"}}`, d.Image)
+func (d deployment) checkSchema() error { return d.checkSchemaBefore(time.Time{}) }
+func (d deployment) checkSchemaBefore(deadline time.Time) error {
+	schema, err := dockerTimeout(remaining(deadline), "image", "inspect", "-f", `{{index .Config.Labels "io.p2pstream.updater.schema"}}`, d.Image)
 	if err != nil || schema != strconv.Itoa(journalSchema) {
 		return errors.New("incompatible updater journal format in " + d.Version)
 	}
@@ -289,9 +296,7 @@ func bootstrap() error {
 		return err
 	}
 	p := defaults()
-	if validTag(d.Version, "staging") {
-		p.Channel = "staging"
-	}
+	p.Channel = d.channel()
 	if d.exactReference() {
 		p.Pin = d.Version
 	}

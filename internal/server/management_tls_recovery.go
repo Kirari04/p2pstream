@@ -4,13 +4,11 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 // ManagementTLSIdentity verifies the standard Compose installation without
@@ -37,27 +35,19 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 	}
 	hash := sha256.New()
 	hash.Write(root.Raw)
-	// Keep the original root in the recovery fingerprint even after rotation.
-	// Only the active chain needs to be within its validity period.
-	originalIdentity := func() (string, error) {
-		now := time.Now()
-		if now.Before(root.NotBefore) || now.After(root.NotAfter) {
-			return "", errors.New("invalid or expired management CA")
-		}
-		return fmt.Sprintf("%x", hash.Sum(nil)), nil
-	}
+	original := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}))
 	raw, err := os.ReadFile(filepath.Join(dir, "rotation", managementTLSRotationStateFile))
 	if os.IsNotExist(err) {
-		return originalIdentity()
+		if err := verifyManagementCertificateFile(certFile, original, ""); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%x", hash.Sum(nil)), nil
 	}
 	if err != nil {
 		return "", err
 	}
 	var state managementTLSRotationDiskState
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return "", err
-	}
-	if err := validateManagementTLSRotationState(state); err != nil {
+	if err := parseManagementTLSRotationState(raw, &state); err != nil {
 		return "", err
 	}
 	// A cancelled or rolled-back rotation can point at the original files
@@ -66,15 +56,14 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	original := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})
-	rotated := state.ActiveCertFile != certFile || state.ActiveKeyFile != keyFile || bundle != string(original)
-	if rotated {
-		if _, err := tls.LoadX509KeyPair(state.ActiveCertFile, state.ActiveKeyFile); err != nil {
-			return "", err
-		}
-		if err := verifyManagementCertificateFile(state.ActiveCertFile, bundle, ""); err != nil {
-			return "", err
-		}
+	if _, err := tls.LoadX509KeyPair(state.ActiveCertFile, state.ActiveKeyFile); err != nil {
+		return "", err
+	}
+	if err := verifyManagementCertificateFile(state.ActiveCertFile, bundle, ""); err != nil {
+		return "", err
+	}
+	// Moving a leaf to a rotation directory does not change its trust roots.
+	if bundle != original {
 		hash.Write([]byte(bundle))
 	}
 	for _, files := range [][2]string{{state.StagedCertFile, state.StagedKeyFile}, {state.PreviousCertFile, state.PreviousKeyFile}} {
@@ -83,9 +72,6 @@ func ManagementTLSIdentity(dataDir string) (string, error) {
 				return "", err
 			}
 		}
-	}
-	if !rotated {
-		return originalIdentity()
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }

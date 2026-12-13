@@ -508,3 +508,99 @@ func TestCommitGateUsesControlVolumeReserve(t *testing.T) {
 		}
 	}
 }
+
+func TestManagementBindPreflight(t *testing.T) {
+	for _, bind := range []string{"", "0.0.0.0", "127.0.0.1", "localhost", "::"} {
+		if err := validateManagementBind(bind); err != nil {
+			t.Fatal(bind, err)
+		}
+	}
+	for _, bind := range []string{"192.0.2.1", "::1", "127.0.0.2", "server.internal"} {
+		if err := validateManagementBind(bind); err == nil || !strings.Contains(err.Error(), "MANAGEMENT_BIND_ADDRESS") {
+			t.Fatal(bind, err)
+		}
+	}
+}
+
+func TestAdoptFloatingChannel(t *testing.T) {
+	staging := deployment{Version: "v1.0.1-staging.1", Reference: registry + ":staging"}
+	for _, tc := range []struct {
+		revision  uint64
+		pin, want string
+	}{{1, "", "staging"}, {2, "", "stable"}, {1, "v1.0.0", "stable"}} {
+		s := state{Policy: defaults(), Revision: tc.revision, Active: deployment{Version: "v1.0.0", Reference: registry + ":latest"}}
+		s.Policy.Pin = tc.pin
+		s.adopt(staging)
+		if s.Policy.Channel != tc.want || s.Policy.Pin != tc.pin || s.Active != staging {
+			t.Fatal(tc, s.Policy)
+		}
+	}
+}
+
+func TestLegacyBackupCorroboration(t *testing.T) {
+	fakeDocker(t, `case "$*" in
+	"volume inspect "*) exit 0;;
+	*source=previous,*) echo "$OLD";;
+	*) echo "$LIVE";;
+	esac`)
+	db := strings.Repeat("a", 64)
+	old := db + ":" + strings.Repeat("b", 64)
+	live := db + ":" + strings.Repeat("c", 64)
+	t.Setenv("OLD", old)
+	t.Setenv("LIVE", live)
+	s := state{Active: deployment{Volume: "current"}}
+	backup := deployment{Volume: "previous"}
+	if got, err := s.verifyBackup(backup); err != nil || got != old {
+		t.Fatal(got, err)
+	}
+	backup.DatabaseIdentity = live
+	if _, err := s.verifyBackup(backup); err == nil {
+		t.Fatal("ignored saved TLS identity")
+	}
+	backup.DatabaseIdentity = ""
+	t.Setenv("LIVE", strings.ReplaceAll(live, "a", "d"))
+	if _, err := s.verifyBackup(backup); err == nil {
+		t.Fatal("accepted a different database")
+	}
+}
+
+func TestReplacementComposeDeadline(t *testing.T) {
+	fakeDocker(t, `case "$1" in
+	inspect) echo /deployment;;
+	compose) touch invoked; sleep 4 & wait;;
+	esac`)
+	start := time.Now()
+	_, err := hostComposeBefore(start.Add(250*time.Millisecond), "self", "up", "server-updater")
+	if elapsed := time.Since(start); err == nil || elapsed > time.Second {
+		t.Fatal("replacement command exceeded its budget", elapsed, err)
+	}
+	if _, err := os.Stat("invoked"); err != nil {
+		t.Fatal("never ran compose", err)
+	}
+}
+
+func TestUpdaterRestartResetsReadiness(t *testing.T) {
+	fakeDocker(t, `case "$1" in
+	compose) echo same;;
+	inspect) echo sample >> samples
+	if [ "$(wc -l < samples)" -le 2 ]; then echo 'target first'; else echo 'target second'; fi;;
+	esac`)
+	old := socketDir
+	socketDir = "."
+	t.Cleanup(func() { socketDir = old })
+	s := state{Policy: defaults(), Active: deployment{Version: "v2.0.0"}, Handoff: &handoff{Started: time.Now()}}
+	c := controller{view: s.snapshot(), self: deployment{Image: "target", Version: "v2.0.0"}}
+	l, err := net.Listen("unix", "control.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go http.Serve(l, &c)
+	if err = s.awaitUpdater(c.self, readinessDeadline(10)); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("samples")
+	if err != nil || len(strings.Fields(string(data))) != 5 {
+		t.Fatal("expected three fresh samples after restart", string(data), err)
+	}
+}

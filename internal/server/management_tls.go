@@ -64,7 +64,7 @@ func ManagementProbeTLSConfig(dataDir, publicURL string) (*tls.Config, error) {
 		return nil, err
 	default:
 		var state managementTLSRotationDiskState
-		if err := json.Unmarshal(raw, &state); err != nil {
+		if err := parseManagementTLSRotationState(raw, &state); err != nil {
 			return nil, err
 		}
 		bundle = state.ActiveCAPEM
@@ -75,6 +75,7 @@ func ManagementProbeTLSConfig(dataDir, publicURL string) (*tls.Config, error) {
 	}
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(bundle))
+	publicURL = strings.TrimSpace(publicURL)
 	host := hostFromURL(publicURL)
 	if host == "" && publicURL != "" {
 		return nil, fmt.Errorf("invalid management public URL")

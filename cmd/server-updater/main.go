@@ -225,6 +225,25 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, &http.Request{Method: r.Method}, "status.pb", time.Time{}, bytes.NewReader(data))
 }
 
+func (s *state) adopt(current deployment) {
+	// Only a pristine floating policy follows the deployment's channel.
+	// A saved policy or an existing pin always needs an explicit change.
+	if current.exactReference() || (s.Revision == 1 && s.Policy.Pin == "") {
+		s.Policy.Channel = current.channel()
+	}
+	if current.exactReference() {
+		s.Policy.Pin = current.Version
+	}
+	s.Active = current
+	s.Available, s.Checked = "", ""
+	s.Status = "Detected manual Compose upgrade"
+	s.Revision++
+}
+
+func (s *state) ownsTransaction() bool {
+	return s.Pending != nil || s.CommitPhase != "" || s.Handoff != nil
+}
+
 func serve() error {
 	self, err := updaterIdentity()
 	if err != nil {
@@ -233,6 +252,7 @@ func serve() error {
 	_, statErr := os.Stat(stateFile)
 	fresh := os.IsNotExist(statErr)
 	if fresh {
+		cleanupTransaction()
 		if err := bootstrap(); err != nil {
 			return err
 		}
@@ -241,26 +261,21 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	// A crash can leave only part of the frozen Compose inputs on disk.
+	// Retire those before any discovery, unless recovery still needs them.
+	if !s.ownsTransaction() {
+		cleanupTransaction()
+	}
 	// A manual Compose upgrade can change the channel tag before the first
 	// managed activation. Never adopt another container during recovery.
-	if !fresh && s.Handoff == nil && s.Pending == nil && isOriginal(s.Active.Volume) {
+	if !fresh && !s.ownsTransaction() && isOriginal(s.Active.Volume) {
 		if _, err := os.Stat(override); os.IsNotExist(err) {
 			current, err := discover(true)
 			if err != nil {
 				return err
 			}
 			if current != s.Active {
-				if current.exactReference() {
-					s.Policy.Channel = "stable"
-					if validTag(current.Version, "staging") {
-						s.Policy.Channel = "staging"
-					}
-					s.Policy.Pin = current.Version
-				}
-				s.Active = current
-				s.Available, s.Checked = "", ""
-				s.Status = "Detected manual Compose upgrade"
-				s.Revision++
+				s.adopt(current)
 				if err := s.save(); err != nil {
 					return err
 				}

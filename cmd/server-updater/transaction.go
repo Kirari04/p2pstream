@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,6 +101,13 @@ func (d deployment) startService() error {
 	}
 	_, err := compose("up", "-d", "--no-deps", "--pull", "never", "p2pstream")
 	return err
+}
+
+func (d deployment) channel() string {
+	if validTag(d.Version, "staging") {
+		return "staging"
+	}
+	return "stable"
 }
 
 func (d deployment) exactReference() bool {
@@ -229,7 +237,11 @@ func candidateFailure(volume string) failureEvidence {
 // Resolve relative bind mounts against the host path even when executing
 // Compose from the updater or its temporary replacement helper.
 func hostCompose(host string, args ...string) (string, error) {
-	path, err := docker("inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/deployment"}}{{.Source}}{{end}}{{end}}`, host)
+	return hostComposeBefore(time.Time{}, host, args...)
+}
+
+func hostComposeBefore(deadline time.Time, host string, args ...string) (string, error) {
+	path, err := dockerTimeout(remaining(deadline), "inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/deployment"}}{{.Source}}{{end}}{{end}}`, host)
 	if err != nil || !filepath.IsAbs(path) {
 		return "", errors.New("cannot resolve deployment directory")
 	}
@@ -248,10 +260,19 @@ func hostCompose(host string, args ...string) (string, error) {
 	if _, err := os.Stat(override); err == nil {
 		files = append(files, "-f", "/deployment/"+override)
 	}
-	return docker(append(files, args...)...)
+	return dockerTimeout(remaining(deadline), append(files, args...)...)
 }
 
 const controlTarget = "/run/p2pstream-updates"
+
+func validateManagementBind(bind string) error {
+	bind = strings.TrimSpace(bind)
+	ip := net.ParseIP(bind)
+	if bind == "" || strings.EqualFold(bind, "localhost") || ip.IsUnspecified() || ip.Equal(net.IPv4(127, 0, 0, 1)) {
+		return nil
+	}
+	return errors.New("managed updates require management access on 127.0.0.1:8081 inside the container. Set MANAGEMENT_BIND_ADDRESS=0.0.0.0 in .env and recreate the server")
+}
 
 func verifyServices(offline bool) error {
 	host, err := os.Hostname()
@@ -264,8 +285,9 @@ func verifyServices(offline bool) error {
 	}
 	var model struct {
 		Services map[string]struct {
-			Scale   *int
-			Volumes []struct {
+			Environment map[string]*string
+			Scale       *int
+			Volumes     []struct {
 				Source, Target, Type string
 				ReadOnly             bool `json:"read_only"`
 			}
@@ -274,6 +296,11 @@ func verifyServices(offline bool) error {
 	}
 	if err = json.Unmarshal([]byte(raw), &model); err != nil {
 		return errors.New("cannot validate Compose model")
+	}
+	if bind := model.Services["p2pstream"].Environment["MANAGEMENT_BIND_ADDRESS"]; bind != nil {
+		if err := validateManagementBind(*bind); err != nil {
+			return err
+		}
 	}
 	control := os.Getenv("COMPOSE_PROJECT_NAME") + "_updater-control"
 	for _, name := range []string{"p2pstream", "server-updater"} {

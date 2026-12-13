@@ -146,4 +146,16 @@ func TestCheckServerDataAcceptsLegacyDatabaseWithoutKey(t *testing.T) {
 	if _, err := os.Stat(path + ".key"); !os.IsNotExist(err) {
 		t.Fatal("preflight modified the legacy database directory")
 	}
+	if err := os.WriteFile(path+".key", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err == nil {
+		t.Fatal("accepted unusable legacy database key")
+	}
+	if err := os.WriteFile(path+".key", make([]byte, 32), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkServerData(path); err != nil {
+		t.Fatal(err)
+	}
 }

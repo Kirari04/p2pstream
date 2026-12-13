@@ -4,6 +4,8 @@ Back up the full `CONFIG_DIR` and the matching deployment. The standard Compose 
 
 ## Back up a Compose server
 
+For an older release without `server-check-data --with-tls` or an existing stopped-volume archive, follow [Manual backup and restore](#manual-backup-and-restore) before upgrading.
+
 Use the [backup utility](https://github.com/Kirari04/p2pstream/blob/main/scripts/server-backup.py) from a trusted checkout of your release. It requires Python 3.11 or newer, Linux Docker Compose, a published GHCR image, the standard SQLite layout and permission to read the root-owned updater journal. Use a shell with access to the same Docker daemon for every step. Keep backups private and encrypted. They contain credentials, sessions and private keys.
 
 1. Pause automatic updates, save and wait for an idle updater. Avoid concurrent deployment changes. Schedule downtime for the full copy.
@@ -44,7 +46,45 @@ docker compose up -d
 docker compose ps
 ```
 
-If restore fails, inspect the error and any partial files or volume before trying again. Never start a partially restored database. Verify the deployment before enabling automatic updates.
+If verification fails, the utility removes the unchanged files and claimed volumes from this attempt. Review cleanup warnings before retrying in an empty directory. If the restore succeeded but guard removal failed, remove the named guard with `docker rm` and keep the restored deployment. Never start a partially restored database. Verify the deployment before enabling automatic updates.
+
+## Manual backup and restore
+
+Use this procedure for older Compose installations without the managed updater. Keep the original host offline during recovery. Use the same Compose project name, file order, environment and volume mapping throughout.
+
+1. Before upgrading, save `compose.yaml`, all overrides, `.env` and any other deployment inputs in a private backup directory. Identify the running server, its active data mount and its exact image.
+
+   ```bash
+   server=$(docker compose ps -q p2pstream)
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$server"
+   docker image inspect -f '{{json .RepoDigests}}' "$(docker inspect -f '{{.Image}}' "$server")"
+   ```
+
+   Record the matching repository digest. If unavailable, tag the running image ID with a unique local tag and retain it with `docker image save`. A floating tag can change before restore.
+
+2. Stop other writers and stop the project. Archive the entire mounted directory, including SQLite sidecars, the database key if present and all certificates. Use a new archive path outside the deployment.
+
+   ```bash
+   umask 077
+   docker compose stop
+   docker run --rm --network none --volumes-from "$server":ro alpine:3.24.4 tar -C /data -czf - . > /backups/p2pstream-data.tar.gz
+   tar -tzf /backups/p2pstream-data.tar.gz
+   ```
+
+   Check for `p2pstream.db` and `certs/` at the archive root. Keep an encrypted off-host copy. To resume the original installation, run `docker compose start`.
+
+3. To restore this or an earlier full-volume archive, use a clean host with no existing project or data volume. Restore the saved Compose inputs. Pull the saved digest or use `docker image load` for the local tag. Set the server image to that exact reference and verify it with `docker compose config --images`.
+
+4. Create the stopped container and extract the trusted archive into its newly created data volume. Confirm the mount matches the saved mapping before extraction.
+
+   ```bash
+   docker compose create --pull never p2pstream
+   server=$(docker compose ps -aq p2pstream)
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$server"
+   docker run --rm -i --network none --volumes-from "$server" alpine:3.24.4 tar -C /data -xzf - < /backups/p2pstream-data.tar.gz
+   ```
+
+   After successful extraction, run `docker compose up -d --pull never` and complete [verification](#verification) before upgrading.
 
 ## Other installations
 

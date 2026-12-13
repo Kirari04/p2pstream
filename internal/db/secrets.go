@@ -155,7 +155,13 @@ func VerifyStoredSecrets(tx *sql.Tx, path string) error {
 		return err
 	}
 	if version == 0 {
-		return nil
+		// Plaintext databases may predate the key. If present, startup
+		// will reuse it for migration and requires a valid private key.
+		_, err := loadSecretCodec(path + ".key")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	if version != secretFormat {
 		return errors.New("unsupported database application ID")

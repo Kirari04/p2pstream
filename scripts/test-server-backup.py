@@ -1,4 +1,5 @@
 """Exercise the backup utility on a disposable external volume."""
+from contextlib import redirect_stderr
 import hashlib
 import io
 import json
@@ -24,16 +25,16 @@ def run(*args):
 
 def test_updater_hash_compatibility():
     matches = runpy.run_path(str(tool))["matches_updater_hash"]
-    # Same fixture as TestComposeV2UpdaterHash. The host can be on either
+    # Include Go JSON escaping in the mount path. The host can be on either
     # side of the version change after an updater handoff.
-    v2 = "b34849349fb566e890ec81c2afd1907047ff4da5232e415f777a8fcb902ab224"
-    v5 = "1b6d61c0ebfd6f877f1e4a156238624ee0b41964a97263f30b2f4062a215bc25"
+    v2 = "0f74a4a810e664ac30b296c542cbc3b341c7105c613012524d59eafa068b0bed"
+    v5 = "2b2915175c4a34b78f59b875a462650f59c1a40e76daa7b93a2e0a060631423e"
     for version, peer, expected, actual in [("2.38.2", "5.8.1", v2, v5), ("5.8.1", "2.38.2", v5, v2)]:
         legacy = version.startswith("2.")
         service = dict(scale=1, command=None, entrypoint=None, image="updater:test", networks={"default": None},
                        volumes=[dict(type="bind", source="/var/run/docker.sock", target="/var/run/docker.sock",
                                      bind={} if legacy else {"create_host_path": False}),
-                                dict(type="bind", source="/srv/test", target="/deployment",
+                                dict(type="bind", source="/srv/p2p&stream", target="/deployment",
                                      bind={"create_host_path": True} if legacy else {}),
                                 dict(type="volume", source="updater-control", target="/run/p2pstream-updates", volume={})])
         assert matches(service, expected, actual, version, peer)
@@ -43,6 +44,61 @@ def test_updater_hash_compatibility():
         assert not matches(service, expected, actual, version, peer)
 
 
+def test_backup_digest_and_cleanup():
+    api = runpy.run_path(str(tool))
+    claim = None
+    removed = []
+    first = "ghcr.io/kirari04/p2pstream@sha256:" + "a" * 64
+    pinned = "ghcr.io/kirari04/p2pstream@sha256:" + "b" * 64
+
+    def fake(*args):
+        nonlocal claim
+        if args[:2] == ("image", "inspect"):
+            return json.dumps([first, pinned])
+        if args[:2] == ("volume", "create"):
+            claim = args[-2].split("=")[1]
+        elif args[:2] == ("volume", "inspect"):
+            return claim
+        elif args[:2] == ("volume", "rm"):
+            removed.append(args[-1])
+        elif args[0] == "create":
+            return "restore-guard"
+        elif args == ("rm", "restore-guard"):
+            raise subprocess.CalledProcessError(1, args)
+        else:
+            raise AssertionError(args)
+
+    api["container_digest"].__globals__["docker"] = fake
+    for ref, expected in [(pinned, pinned), ("latest", first)]:
+        assert api["container_digest"]({"Config": {"Image": ref}, "Image": "local"}) == expected
+    for fail in (False, True):
+        with redirect_stderr(io.StringIO()) as warnings:
+            try:
+                with api["claim_volumes"](pinned, {"data": []}):
+                    if fail:
+                        raise SystemExit("verification failed")
+            except SystemExit as exc:
+                assert fail and str(exc) == "verification failed"
+            else:
+                assert not fail
+        assert "remove restore guard restore-guard" in warnings.getvalue()
+        assert removed == (["data"] if fail else [])
+
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / ".env"
+        with redirect_stderr(io.StringIO()) as warnings:
+            try:
+                with api["restore_files"]() as write:
+                    write(path, b"saved")
+                    path.write_bytes(b"edited")
+                    raise SystemExit("interrupted")
+            except SystemExit as exc:
+                assert str(exc) == "interrupted"
+        assert path.read_bytes() == b"edited"
+        assert "Preserved changed restore file" in warnings.getvalue()
+
+
+test_backup_digest_and_cleanup()
 test_updater_hash_compatibility()
 
 
@@ -175,7 +231,9 @@ volumes:
             assert not Path(".server-updates/state.json").exists()
             for name in ("p2pstream.db", "committed"):
                 assert run("docker", "run", "--rm", "-v", competing + ":/data:ro", image, "cat", "/data/" + name) == "other"
-            run("docker", "volume", "rm", volume, control)
+            assert not any(Path.cwd().iterdir())
+            assert set(run("docker", "volume", "ls", "-q").splitlines()) & {volume, control} == {competing}
+            run("docker", "volume", "rm", competing)
 
         # A checksum-valid archive can still contain an unreadable database.
         invalid = root / "invalid"
@@ -193,8 +251,8 @@ volumes:
         refused = subprocess.run([sys.executable, tool, "restore", root / "backup"], capture_output=True)
         assert b"credential verification failed" in refused.stderr, refused
         assert not Path(".server-updates/state.json").exists()
-        run("docker", "run", "--rm", "-v", control + ":/data:ro", image, "test", "!", "-e", "/data/committed")
-        run("docker", "volume", "rm", volume, control)
+        assert not any(Path.cwd().iterdir())
+        assert not set(run("docker", "volume", "ls", "-q").splitlines()) & {volume, control}
         archive.write_bytes(saved)
         mismatch = root / "mismatch"
         mismatch.mkdir()
@@ -204,7 +262,8 @@ volumes:
         refused = subprocess.run([sys.executable, tool, "restore", root / "backup"], capture_output=True)
         assert b"does not match the saved backup" in refused.stderr, refused
         assert not Path(".server-updates/state.json").exists()
-        run("docker", "volume", "rm", volume, control)
+        assert not any(Path.cwd().iterdir())
+        assert not set(run("docker", "volume", "ls", "-q").splitlines()) & {volume, control}
         metadata.write_bytes(original)
         checksums.write_bytes(hashes)
         bad_tls = root / "bad-tls"
@@ -216,10 +275,11 @@ volumes:
         refused = subprocess.run([sys.executable, tool, "restore", root / "backup"], capture_output=True)
         assert b"TLS trust does not match" in refused.stderr, refused
         assert not Path(".server-updates/state.json").exists()
-        run("docker", "volume", "rm", volume, control)
+        assert not any(Path.cwd().iterdir())
+        assert not set(run("docker", "volume", "ls", "-q").splitlines()) & {volume, control}
         metadata.write_bytes(original)
         checksums.write_bytes(hashes)
-        os.chdir(root / "restored")
+        # Retry in the very same directory after correcting the backup.
         run(sys.executable, tool, "restore", root / "backup")
         model = json.loads(run("docker", "compose", "config", "--format", "json"))
         assert model["services"]["p2pstream"]["ports"][0]["host_ip"] == "127.0.0.1"
@@ -265,6 +325,14 @@ def test_original_policy():
         try:
             run("docker", "compose", "up", "-d", "--pull", "never")
             state = status()
+            for _ in range(40):
+                probe = subprocess.run(["docker", "compose", "exec", "-T", "p2pstream",
+                                        "/app/p2pstream", "server-health"], capture_output=True)
+                if probe.returncode == 0 and probe.stdout.strip() == b"ready":
+                    break
+                time.sleep(0.5)
+            else:
+                raise AssertionError("policy fixture did not become ready")
             run("docker", "compose", "stop", "server-updater")
             state["Policy"]["pin"] = "v1.0.2"
             journal = Path(".server-updates/state.json")
@@ -275,10 +343,10 @@ def test_original_policy():
             run("docker", "compose", "down", "-v")
         Path("clean").mkdir()
         os.chdir("clean")
-        run(sys.executable, tool, "restore", root / "backup")
-        restored = json.loads(journal.read_text())
-        assert restored["Active"]["Reference"] == restored["Active"]["Image"]
         try:
+            run(sys.executable, tool, "restore", root / "backup")
+            restored = json.loads(journal.read_text())
+            assert restored["Active"]["Reference"] == restored["Active"]["Image"]
             run("docker", "compose", "up", "-d", "--pull", "never")
             for _ in range(30):
                 if subprocess.run(["docker", "compose", "exec", "-T", "server-updater", "test",
@@ -291,7 +359,12 @@ def test_original_policy():
             assert current["Policy"]["pin"] == "v1.0.2" and not current["Policy"].get("enabled")
             assert current["Revision"] == state["Revision"]
         finally:
-            run("docker", "compose", "down", "-v")
+            if Path("compose.yaml").exists():
+                run("docker", "compose", "down")
+            for name in run("docker", "volume", "ls", "-q", "--filter",
+                            "label=com.docker.compose.project=" + project).splitlines():
+                if name in {project + "_p2pstream-data", project + "_updater-control"}:
+                    run("docker", "volume", "rm", name)
 
 
 test_original_policy()

@@ -426,6 +426,9 @@ func TestManagementTLSRuntimeRejectsLegacyPersistedStateReconstruction(t *testin
 			if err := os.WriteFile(runtime.stateFile, raw, 0600); err != nil {
 				t.Fatalf("write state: %v", err)
 			}
+			if _, err := ManagementTLSIdentity(cfg.ConfigDir); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("recovery accepted incompatible rotation metadata or failed for another reason: %v", err)
+			}
 			restartedConfig, restartedEnabled, err := NewManagementTLSConfig(cfg)
 			if err != nil {
 				t.Fatalf("create restarted management TLS config: %v", err)

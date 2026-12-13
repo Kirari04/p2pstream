@@ -193,6 +193,7 @@ func (s *state) replaceUpdater() error {
 	start := time.Now()
 	h := s.Handoff
 	var failure error
+	interrupted := h.Attempted
 	if !h.Attempted {
 		// If the helper is interrupted after this point, recover conservatively.
 		h.Attempted = true
@@ -218,7 +219,11 @@ func (s *state) replaceUpdater() error {
 			}
 			return fmt.Errorf("restore previous updater: %w", err)
 		}
-		s.UpdaterWarning = "Updater replacement failed. Restored " + h.Previous.Version + ". The server is still running " + s.Active.Version + "."
+		reason := "Updater replacement failed."
+		if interrupted {
+			reason = "Updater replacement was interrupted."
+		}
+		s.UpdaterWarning = reason + " Restored " + h.Previous.Version + ". The server is still running " + s.Active.Version + "."
 		s.record(s.Active.Version, "Updater rolled back", s.UpdaterWarning, start)
 	} else {
 		s.UpdaterWarning = ""
@@ -230,10 +235,13 @@ func (s *state) replaceUpdater() error {
 }
 
 func (s *state) switchUpdater(target deployment) error {
-	if err := target.checkImage(); err != nil {
+	// Two switches (forward and rollback) must fit the watchdog's two
+	// minutes of Docker overhead, in addition to the two readiness windows.
+	deadline := time.Now().Add(45 * time.Second)
+	if err := target.checkImageBefore(deadline); err != nil {
 		return err
 	}
-	if err := target.checkSchema(); err != nil {
+	if err := target.checkSchemaBefore(deadline); err != nil {
 		return err
 	}
 	s.Active.UpdaterImage = target.Image
@@ -244,7 +252,7 @@ func (s *state) switchUpdater(target deployment) error {
 	if err != nil {
 		return err
 	}
-	if _, err := hostCompose(host,
+	if _, err := hostComposeBefore(deadline, host,
 		"up", "-d", "--no-deps", "--pull", "never", "server-updater"); err != nil {
 		return err
 	}
@@ -252,17 +260,19 @@ func (s *state) switchUpdater(target deployment) error {
 }
 
 func (s *state) awaitUpdater(target deployment, deadline time.Time) error {
-	var last string
+	var last candidateProcess
 	successes := 0
 	for ; time.Now().Before(deadline); time.Sleep(min(time.Second, time.Until(deadline))) {
 		id, err := composeTimeout(time.Until(deadline), "ps", "-q", "server-updater")
 		if err == nil && id != "" {
-			image, err := dockerTimeout(time.Until(deadline), "inspect", "-f", "{{.Config.Image}}", id)
-			if err == nil && image == target.Image && s.probeUpdater(target.Version, deadline) && time.Now().Before(deadline) {
-				if last != id {
+			raw, err := dockerTimeout(time.Until(deadline), "inspect", "-f", "{{if .State.Running}}{{.Config.Image}} {{.State.StartedAt}}{{end}}", id)
+			image, started, _ := strings.Cut(raw, " ")
+			current := candidateProcess{id, started}
+			if err == nil && image == target.Image && started != "" && s.probeUpdater(target.Version, deadline) && time.Now().Before(deadline) {
+				if last != current {
 					successes = 0
 				}
-				last = id
+				last = current
 				successes++
 				if successes == 3 {
 					return nil

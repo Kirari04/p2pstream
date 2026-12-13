@@ -149,3 +149,63 @@ func TestManagementTLSIdentityFollowsRotation(t *testing.T) {
 		t.Fatal("accepted missing rotated key")
 	}
 }
+
+func TestManagementTLSIdentityChecksOnlyActiveLeafDates(t *testing.T) {
+	cfg := managementTLSTestConfig(t)
+	if _, _, err := NewManagementTLSConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	want, err := ManagementTLSIdentity(cfg.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cfg.CertsDir, managementCertDirName)
+	_, _, ca, key, err := loadOrCreateManagementCA(filepath.Join(dir, managementCACertFileName), filepath.Join(dir, managementCAKeyFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile := filepath.Join(dir, managementCertFileName)
+	raw, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf.NotBefore = time.Now().Add(-48 * time.Hour)
+	leaf.NotAfter = time.Now().Add(-24 * time.Hour)
+	expired, err := x509.CreateCertificate(rand.Reader, leaf, ca, leaf.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: expired}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ManagementTLSIdentity(cfg.ConfigDir); err == nil {
+		t.Fatal("accepted expired active leaf")
+	}
+	rot := filepath.Join(dir, "rotation")
+	if err = os.MkdirAll(rot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state := managementTLSRotationDiskState{Phase: "idle", ActiveGeneration: 2, ActiveCAPEM: cfg.ManagementCAPEM,
+		ActiveCertFile: filepath.Join(rot, "cert.pem"), ActiveKeyFile: filepath.Join(rot, "key.pem")}
+	cert, priv, err := generateManagementServerCertificatePEM(ca, key, []string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{state.ActiveCertFile: cert, state.ActiveKeyFile: priv, filepath.Join(rot, managementTLSRotationStateFile): payload} {
+		if err = os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ManagementTLSIdentity(cfg.ConfigDir); err != nil || got != want {
+		t.Fatal("same-CA rotation changed trust or rejected expired inactive leaf", err)
+	}
+}

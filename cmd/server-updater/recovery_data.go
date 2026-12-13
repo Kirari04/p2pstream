@@ -57,10 +57,11 @@ func (s *state) verifyBackup(d deployment) (string, error) {
 	if expected == "" {
 		// Older journals have no fingerprint. Require corroboration by the
 		// active database before accepting an unverified legacy volume.
-		expected, err = s.databaseIdentity(s.Active.Volume)
+		active, err := s.databaseIdentity(s.Active.Volume)
 		if err != nil {
 			return "", errors.New("cannot establish the identity of this legacy recovery point")
 		}
+		expected, _, _ = strings.Cut(active, ":")
 	}
 	// Older recovery points stored just the SQLite digest. Still check their
 	// key pairs and carry the observed trust through candidate verification.

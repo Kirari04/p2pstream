@@ -6,9 +6,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
+import sys
 
 
 def docker(*args):
@@ -17,6 +19,13 @@ def docker(*args):
 
 def compose(*args):
     return docker("compose", *args)
+
+
+def container_digest(info):
+    ref = info["Config"]["Image"]
+    if re.fullmatch(r"ghcr\.io/kirari04/p2pstream@sha256:[0-9a-f]{64}", ref):
+        return ref
+    return digest(info["Image"])
 
 
 def digest(image):
@@ -56,19 +65,93 @@ def claim_volumes(image, volumes):
     # claim, so none can be removed and recreated between inspection and use.
     claim = secrets.token_hex(16)
     mounts = []
-    for i, (name, labels) in enumerate(volumes.items()):
-        docker("volume", "create", *labels, "--label", "p2pstream.restore=" + claim, name)
-        target = "/data" if i == 0 else "/control"
-        mounts.extend(["--mount", "source=" + name + ",target=" + target + ",readonly,volume-nocopy"])
-    guard = docker("create", "--pull", "never", "--network", "none", *mounts, image)
+    attempted = []
+    guard = None
+    published = False
+
+    def owns(name):
+        return docker("volume", "inspect", "-f", '{{index .Labels "p2pstream.restore"}}', name) == claim
+
     try:
+        for i, (name, labels) in enumerate(volumes.items()):
+            attempted.append(name)
+            docker("volume", "create", *labels, "--label", "p2pstream.restore=" + claim, name)
+            target = "/data" if i == 0 else "/control"
+            mounts.extend(["--mount", "source=" + name + ",target=" + target + ",readonly,volume-nocopy"])
+        guard = docker("create", "--pull", "never", "--network", "none", *mounts, image)
         for name in volumes:
-            owner = docker("volume", "inspect", "-f", '{{index .Labels "p2pstream.restore"}}', name)
-            if owner != claim:
+            if not owns(name):
                 raise SystemExit("Refusing to overwrite a volume claimed by another process: " + name)
         yield
+        published = True
     finally:
-        docker("rm", guard)
+        if guard:
+            try:
+                docker("rm", guard)
+            except (OSError, subprocess.CalledProcessError) as exc:
+                print(f"Warning: remove restore guard {guard} manually ({exc})", file=sys.stderr)
+        if not published:
+            for name in reversed(attempted):
+                try:
+                    if owns(name):
+                        docker("volume", "rm", name)
+                    else:
+                        print(f"Preserved volume {name} owned by another process", file=sys.stderr)
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    print(f"Warning: check remaining restore volume {name} ({exc})", file=sys.stderr)
+
+
+@contextmanager
+def restore_files():
+    # Keep descriptors open so replacements cannot reuse a tracked inode.
+    created = []
+    directory = Path(".server-updates")
+    owned_directory = None
+
+    def write(path, data):
+        nonlocal owned_directory
+        path = Path(path)
+        if path.parent == directory:
+            directory.mkdir(mode=0o700)
+            owned_directory = directory.stat()
+        stream = path.open("xb", buffering=0)
+        # Track the exact prefix written if the filesystem fills mid-write.
+        written = 0
+        try:
+            while written < len(data):
+                count = stream.write(memoryview(data)[written:])
+                if not count:
+                    raise OSError(f"Short write restoring {path}")
+                written += count
+        finally:
+            created.append((path, stream, data[:written]))
+
+    try:
+        yield write
+    except BaseException:
+        for path, stream, data in reversed(created):
+            try:
+                if os.path.samestat(path.lstat(), os.fstat(stream.fileno())) and path.read_bytes() == data:
+                    path.unlink()
+                else:
+                    print(f"Preserved changed restore file {path}", file=sys.stderr)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                print(f"Warning: check remaining restore file {path} ({exc})", file=sys.stderr)
+        if owned_directory:
+            try:
+                if os.path.samestat(directory.lstat(), owned_directory):
+                    directory.rmdir()
+            except OSError as exc:
+                print(f"Warning: check remaining restore directory {directory} ({exc})", file=sys.stderr)
+        raise
+    finally:
+        for path, stream, _ in created:
+            try:
+                stream.close()
+            except OSError as exc:
+                print(f"Warning: check restore file {path} ({exc})", file=sys.stderr)
 
 
 def saved_config(folder, meta, *args, pinned=False):
@@ -143,6 +226,9 @@ def matches_updater_hash(service, expected, actual, host_version, container_vers
 
     def digest_model():
         raw = json.dumps(model, ensure_ascii=False, separators=(",", ":"))
+        # Match Go's encoding/json HTML and line separator escaping.
+        for char in "<>&\u2028\u2029":
+            raw = raw.replace(char, f"\\u{ord(char):04x}")
         return hashlib.sha256(raw.encode()).hexdigest()
 
     if digest_model() != expected:
@@ -204,7 +290,7 @@ def backup(folder):
         volume, = [m["Name"] for m in info["Mounts"]
                    if m["Destination"] == "/data" and m["Type"] == "volume"]
         docker("volume", "inspect", volume)
-        image = digest(info["Image"])
+        image = container_digest(info)
         active = journal.get("Active", {})
         version = info["Config"]["Labels"].get("org.opencontainers.image.version")
         if journal and (active.get("Volume") != volume or
@@ -215,7 +301,8 @@ def backup(folder):
         metadata = dict(volume=volume, server=active.get("Image", image),
                         updater=active.get("UpdaterImage") or image, project=project)
         if updater:
-            metadata["updater"] = digest(docker("inspect", "-f", "{{.Image}}", updater))
+            updater_info, = json.loads(docker("inspect", updater))
+            metadata["updater"] = container_digest(updater_info)
         for name in ("compose.yaml", ".env", "compose.override.yaml"):
             if Path(name).exists():
                 shutil.copyfile(name, folder / name)
@@ -266,64 +353,58 @@ def restore(folder):
         raise SystemExit("Refusing to overwrite an existing control volume")
     # Resolve exactly what a subsequent plain docker compose up would use.
     # This includes shell overrides and Compose's implicit file discovery.
-    try:
-        shutil.copyfile(folder / "compose.yaml", "compose.yaml")
+    with restore_files() as write:
+        write("compose.yaml", (folder / "compose.yaml").read_bytes())
         env = (folder / ".env").read_text() if ".env" in files else ""
-        Path(".env").write_text(env + "\nCOMPOSE_PROJECT_NAME=" + meta["project"] + "\nP2PSTREAM_IMAGE=" + meta["server"] + "\n")
+        write(".env", (env + "\nCOMPOSE_PROJECT_NAME=" + meta["project"] + "\nP2PSTREAM_IMAGE=" + meta["server"] + "\n").encode())
         if "compose.override.yaml" in files:
-            shutil.copyfile(folder / "compose.override.yaml", "compose.override.yaml")
+            write("compose.override.yaml", (folder / "compose.override.yaml").read_bytes())
         expected = json.loads(saved_config(Path.cwd(), meta, "--format", "json", pinned=True))
         if json.loads(compose("config", "--format", "json")) != expected:
             raise SystemExit("Shell settings change the restored Compose configuration. Unset conflicting variables and retry")
-    except (Exception, SystemExit):
-        for name in ("compose.yaml", ".env", "compose.override.yaml"):
-            if name in files or name == ".env":
-                Path(name).unlink(missing_ok=True)
-        raise
-    for image in {meta["server"], meta["updater"]}:
-        try:
-            docker("image", "inspect", image)
-        except subprocess.CalledProcessError:
-            docker("pull", image)
-    if "state.json" in files:
-        journal.update(Backups=[], Cleanup=[], RetryAt="", Available="")
-        for key in ("ManagedImages", "StagedImage"):
-            journal.pop(key, None)
-        journal["Policy"]["enabled"] = False
-        # Without a managed override the restored .env now names the digest.
-        # Record that exact reference so discovery preserves the saved policy.
-        if "compose.override.yaml" not in files:
-            journal["Active"]["Reference"] = meta["server"]
-        journal.update(Checked="", Status="Restored from backup. Automatic updates off")
-    validate_model(Path.cwd(), meta, journal)
-    labels = ["--label", "p2pstream.server-updater=true"] if volume.startswith("p2pstream-update-") else [
-        "--label", "com.docker.compose.project=" + meta["project"], "--label", "com.docker.compose.volume=" + source]
-    volumes = {volume: labels}
-    if transaction:
-        volumes[control] = ["--label", "com.docker.compose.project=" + meta["project"],
-                            "--label", "com.docker.compose.volume=updater-control"]
-    with claim_volumes(meta["server"], volumes):
-        with (folder / "data.tar.gz").open("rb") as archive:
-            subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--user", "0",
-                            "--mount", "source=" + volume + ",target=/data", "--entrypoint", "/bin/sh",
-                            meta["server"], "-ec", "cd /data && tar xzf -"],
-                           stdin=archive, check=True)
-        # Older archives use the original image's database-only checker.
-        identity = check_data(meta["updater"], volume, with_tls="tls_identity" in meta)
-        if "database_identity" in meta and identity[0] != meta["database_identity"]:
-            raise SystemExit("Restored database does not match the saved backup")
-        if "tls_identity" in meta and identity[1] != meta["tls_identity"]:
-            raise SystemExit("Restored management TLS trust does not match the saved backup")
-        # A journal lets the updater reopen the gate on startup. Publish it
-        # only after the restored volume has passed all checks.
+        for image in {meta["server"], meta["updater"]}:
+            try:
+                docker("image", "inspect", image)
+            except subprocess.CalledProcessError:
+                docker("pull", image)
         if "state.json" in files:
-            Path(".server-updates").mkdir(mode=0o700)
-            Path(".server-updates/state.json").write_text(json.dumps(journal))
+            journal.update(Backups=[], Cleanup=[], RetryAt="", Available="")
+            for key in ("ManagedImages", "StagedImage"):
+                journal.pop(key, None)
+            journal["Policy"]["enabled"] = False
+            # Without a managed override the restored .env now names the digest.
+            # Record that exact reference so discovery preserves the saved policy.
+            if "compose.override.yaml" not in files:
+                journal["Active"]["Reference"] = meta["server"]
+            journal.update(Checked="", Status="Restored from backup. Automatic updates off")
+        validate_model(Path.cwd(), meta, journal)
+        labels = ["--label", "p2pstream.server-updater=true"] if volume.startswith("p2pstream-update-") else [
+            "--label", "com.docker.compose.project=" + meta["project"], "--label", "com.docker.compose.volume=" + source]
+        volumes = {volume: labels}
         if transaction:
-            # Even with a disabled updater, publish only a verified transaction.
-            docker("run", "--rm", "--network", "none", "--user", "0", "--tmpfs", "/data",
-                   "--mount", "source=" + control + ",target=/control", "--entrypoint", "/bin/sh",
-                   meta["server"], "-ec", 'umask 022 && printf %s "$1" > /control/committed', "restore", transaction)
+            volumes[control] = ["--label", "com.docker.compose.project=" + meta["project"],
+                                "--label", "com.docker.compose.volume=updater-control"]
+        with claim_volumes(meta["server"], volumes):
+            with (folder / "data.tar.gz").open("rb") as archive:
+                subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--user", "0",
+                                "--mount", "source=" + volume + ",target=/data", "--entrypoint", "/bin/sh",
+                                meta["server"], "-ec", "cd /data && tar xzf -"],
+                               stdin=archive, check=True)
+            # Older archives use the original image's database-only checker.
+            identity = check_data(meta["updater"], volume, with_tls="tls_identity" in meta)
+            if "database_identity" in meta and identity[0] != meta["database_identity"]:
+                raise SystemExit("Restored database does not match the saved backup")
+            if "tls_identity" in meta and identity[1] != meta["tls_identity"]:
+                raise SystemExit("Restored management TLS trust does not match the saved backup")
+            # A journal lets the updater reopen the gate on startup. Publish it
+            # only after the restored volume has passed all checks.
+            if "state.json" in files:
+                write(".server-updates/state.json", json.dumps(journal).encode())
+            if transaction:
+                # Even with a disabled updater, publish only a verified transaction.
+                docker("run", "--rm", "--network", "none", "--user", "0", "--tmpfs", "/data",
+                       "--mount", "source=" + control + ",target=/control", "--entrypoint", "/bin/sh",
+                       meta["server"], "-ec", 'umask 022 && printf %s "$1" > /control/committed', "restore", transaction)
     print("Restored", volume, "with automatic updates off. Review .env and run docker compose up -d")
 
 

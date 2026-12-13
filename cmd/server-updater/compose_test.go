@@ -117,8 +117,22 @@ func TestComposeAutoSetup(t *testing.T) {
 		t.Fatal("save failed")
 	}
 	before, _ := fixtureCompose("ps", "-q", "p2pstream")
+	// Simulate a crash after freezing only the base file, before any journal claim.
+	if _, err = fixtureCompose("exec", "-T", "server-updater", "sh", "-ec", "echo invalid > "+frozenBase); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = fixtureCompose("restart", "server-updater"); err != nil {
 		t.Fatal(err)
+	}
+	// The host-side readiness probe also uses the frozen files when present.
+	// Wait for startup to discard the orphan before using that probe.
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if _, err = os.Stat(frozenBase); os.IsNotExist(err) {
+			break
+		}
+		if err != nil || time.Now().After(end) {
+			t.Fatal("updater did not discard orphaned Compose file", err)
+		}
 	}
 	if err = (deployment{Image: image, Volume: project + "_p2pstream-data"}).healthy(20, false); err != nil {
 		t.Fatal(err)
@@ -203,7 +217,14 @@ func TestComposeAutoSetup(t *testing.T) {
 			strings.Replace(config, "scale: ${P2PSTREAM_UPDATER_REPLICAS:-1}", "scale: 0", 1),
 			strings.Replace(config, "HOME: /tmp", "HOME: /other", 1),
 		} {
-			id, _ := fixtureCompose("ps", "-q", "p2pstream")
+			id, err := fixtureCompose("ps", "-q", "p2pstream")
+			if err != nil || id == "" {
+				t.Fatal("missing server before drift check", err)
+			}
+			started, err := docker("inspect", "-f", "{{.State.StartedAt}}", id)
+			if err != nil || started == "" {
+				t.Fatal("cannot read server start time", err)
+			}
 			if err = os.WriteFile("compose.yaml", []byte(drift), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -223,8 +244,9 @@ func TestComposeAutoSetup(t *testing.T) {
 				t.Fatal(err)
 			}
 			after, _ := fixtureCompose("ps", "-q", "p2pstream")
-			if after == "" || id != after {
-				t.Fatal("server changed during drift check")
+			current, err := docker("inspect", "-f", "{{.State.StartedAt}}", after)
+			if err != nil || id != after || started != current {
+				t.Fatal("server changed during drift check", err)
 			}
 			s.Revision++
 		}
@@ -277,14 +299,14 @@ func TestComposeAutoSetup(t *testing.T) {
 				t.Fatal("server unavailable")
 			}
 			rpc("ServerUpdates", map[string]any{"action": "retry-updater", "target": d.Version, "revision": view["revision"]})
-			interruptReplacement(t, project, d.Image)
+			interruptReplacement(t, project, d.Image, fixtures[0].Image)
 			waitHelperRemoved(t, project)
 			after, err := fixtureCompose("ps", "-q", "p2pstream")
 			if err != nil || after != serverID {
 				t.Fatal("helper restarted the server")
 			}
 			recovered := status()
-			if recovered["updaterVersion"] != fixtures[0].Version || recovered["revision"] == view["revision"] || recovered["busy"] == true {
+			if warning, _ := recovered["updaterWarning"].(string); !strings.Contains(warning, "interrupted") || recovered["updaterVersion"] != fixtures[0].Version || recovered["revision"] == view["revision"] || recovered["busy"] == true {
 				t.Fatal(recovered)
 			}
 		}
@@ -385,7 +407,7 @@ func waitHelperRemoved(t *testing.T, project string) {
 	t.Fatal("temporary replacement helper still exists")
 }
 
-func interruptReplacement(t *testing.T, project, broken string) {
+func interruptReplacement(t *testing.T, project, broken, working string) {
 	t.Helper()
 	for limit := time.Now().Add(15 * time.Second); time.Now().Before(limit); time.Sleep(500 * time.Millisecond) {
 		helper := projectHelper(t, project)
@@ -400,9 +422,26 @@ func interruptReplacement(t *testing.T, project, broken string) {
 		if err != nil || image != broken {
 			continue
 		}
+		// Freeze the sole journal writer before inspecting the checkpoint.
+		// Its ordinary rollback must still be pending when we restart it.
+		if _, err := docker("pause", helper); err != nil {
+			t.Fatal(err)
+		}
+		resumed := false
+		defer func() {
+			if !resumed {
+				docker("unpause", helper)
+			}
+		}()
+		raw, err := docker("run", "--rm", "--network", "none", "--pull", "never", "--user", "0", "--volumes-from", helper+":ro", "--workdir", "/deployment", "--entrypoint", "/app/p2pstream-server-updater", working, "status")
+		var disk state
+		if err != nil || json.Unmarshal([]byte(raw), &disk) != nil || disk.Handoff == nil || !disk.Handoff.Attempted || disk.Handoff.Restores != 0 || disk.Active.Image != broken {
+			t.Fatal("replacement was no longer awaiting readiness", err)
+		}
 		if _, err := docker("restart", "-t", "0", helper); err != nil {
 			t.Fatal(err)
 		}
+		resumed = true
 		return
 	}
 	t.Fatal("did not observe updater replacement")
