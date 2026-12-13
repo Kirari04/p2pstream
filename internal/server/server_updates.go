@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	pb "p2pstream/gen/proto/p2pstream/v1"
 	"p2pstream/internal/buildinfo"
@@ -64,40 +66,41 @@ func (a *App) InitUpdateGate(ctx context.Context) error {
 }
 
 func (a *App) initUpdateGate(ctx context.Context, dir, transaction string) error {
-	// During commit a matching hold requires this process to pass the same
-	// local checks as the updater. Never inherit another process's readiness,
-	// even if the updater finishes verification while this one is starting.
-	validating := false
-	successes := 0
+	// A container ID and the transaction survive Docker restarts. An approval
+	// issued to the previous server process must never unlock its replacement.
+	a.updateProcess = uuid.NewString()
+	sawHold := false
 	authorized := func() (bool, error) {
-		hold, err := os.ReadFile(dir + "/hold")
-		if err == nil {
-			if transaction == "" || string(hold) != transaction {
-				return false, nil
-			}
-			validating = true
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return false, err
-		}
 		data, err := os.ReadFile(dir + "/committed")
 		if errors.Is(err, os.ErrNotExist) {
-			// Only the original deployment may run without a commit.
-			return transaction == "", nil
-		}
-		if err != nil || transaction == "" || string(data) != transaction {
+			if transaction != "" {
+				return false, nil
+			}
+		} else if err != nil || transaction == "" || string(data) != transaction {
 			return false, err
 		}
-		if !validating {
-			return true, nil
+		// Read the hold last. The updater publishes it before the commit
+		// marker and removes it only after live verification finishes.
+		hold, err := os.ReadFile(dir + "/hold")
+		if errors.Is(err, os.ErrNotExist) {
+			if !sawHold {
+				return true, nil
+			}
+			// Verification completed as this process started. Still require
+			// its own database and listeners to be ready before serving.
+		} else {
+			tx, approved, _ := strings.Cut(string(hold), "\n")
+			if err != nil || transaction == "" || tx != transaction {
+				return false, err
+			}
+			sawHold = true
+			if approved != a.updateProcess {
+				return false, nil
+			}
 		}
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		if !a.localUpdateReady(probe) {
-			successes = 0
-			return false, nil
-		}
-		successes++
-		return successes >= 3, nil
+		return a.localUpdateReady(probe), nil
 	}
 	if ok, err := authorized(); ok || err != nil {
 		return err
@@ -147,6 +150,7 @@ func (a *App) UpdateGate(next http.Handler) http.Handler {
 				return
 			}
 			w.Header().Set("X-Server-Version", buildinfo.Version)
+			w.Header().Set("X-Update-Process", a.updateProcess)
 			if !a.localUpdateReady(r.Context()) {
 				w.WriteHeader(503)
 				return

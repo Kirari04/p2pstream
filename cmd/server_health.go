@@ -16,7 +16,7 @@ import (
 )
 
 func init() {
-	var diagnose bool
+	var diagnose, process bool
 	health := &cobra.Command{Use: "server-health", Hidden: true, Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		// Fixed container loopback only. No credentials or redirects.
 		client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -56,15 +56,20 @@ func init() {
 			}
 			return errors.New("server not ready")
 		}
+		status := "ready"
 		if res.Header.Get("X-Update-Held") == "true" {
-			fmt.Println("held")
+			status = "held"
 		} else if res.Header.Get("X-Update-Conflict") == "true" {
-			fmt.Println("busy")
+			status = "busy"
+		}
+		if process {
+			fmt.Println(status, res.Header.Get("X-Update-Process"))
 		} else {
-			fmt.Println("ready")
+			fmt.Println(status)
 		}
 		return nil
 	}}
+	health.Flags().BoolVar(&process, "process", false, "Include the running server process ID in the local probe result")
 	health.Flags().BoolVar(&diagnose, "diagnose", false, "Report the local probe result for candidate failure classification")
 	rootCmd.AddCommand(health)
 }

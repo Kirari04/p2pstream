@@ -197,17 +197,45 @@ func TestUpdateGateRevalidatesRestartDuringCommit(t *testing.T) {
 		}
 		t.Fatal("locally ready process never opened the gate")
 	}
-	wait(start(true))
-	restarted := start(false)
+	approve := func(a *App) {
+		t.Helper()
+		if err := os.WriteFile(dir+"/hold", []byte("candidate\n"+a.updateProcess), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := start(true)
+	approve(first)
+	wait(first)
+	restarted := start(true)
+	if restarted.updateProcess == first.updateProcess {
+		t.Fatal("restart reused process ID")
+	}
+	// Local readiness alone was sufficient to inherit access after 750ms.
+	time.Sleep(time.Second)
+	if !restarted.updateHeld.Load() {
+		t.Fatal("healthy replacement inherited a previous process's approval")
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/_server_update_ready", nil)
+	r.RemoteAddr = "127.0.0.1:8081"
+	restarted.UpdateGate(nil).ServeHTTP(w, r)
+	if w.Code != 204 || w.Header().Get("X-Update-Process") != restarted.updateProcess || w.Header().Get("X-Update-Held") != "true" {
+		t.Fatal("probe did not identify held replacement", w.Code, w.Header())
+	}
+	approve(restarted)
+	wait(restarted)
+	// A process starting as verification ends must not admit writes
+	// with a broken database or listeners, even after hold removal.
+	late := start(false)
 	if err := os.Remove(dir + "/hold"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(800 * time.Millisecond)
-	if !restarted.updateHeld.Load() {
+	time.Sleep(500 * time.Millisecond)
+	if !late.updateHeld.Load() {
 		t.Fatal("unready replacement admitted writes")
 	}
-	restarted.proxyMu.Lock()
-	restarted.proxyServiceActive = true
-	restarted.proxyMu.Unlock()
-	wait(restarted)
+	late.proxyMu.Lock()
+	late.proxyServiceActive = true
+	late.proxyMu.Unlock()
+	wait(late)
 }

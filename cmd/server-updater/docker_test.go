@@ -120,7 +120,37 @@ volumes:
 		t.Fatal("late preflight disrupted the server", diskBefore.Status)
 	}
 	s.Policy.Windows = nil
+	// Kill an approved process while the commit is still being verified.
+	// Keep the updater paused here so a local-only gate would reopen.
+	restarted := false
+	s.progress = func(phase string) {
+		if phase != "Checking live server" {
+			return
+		}
+		id, err := serverID(false)
+		must(err)
+		status, first, err := processReadiness(id, readinessDeadline(5))
+		must(err)
+		if status != "held" {
+			t.Fatal("candidate opened before updater approval")
+		}
+		must(write(socketDir+"/hold", []byte(s.Active.Transaction+"\n"+first)))
+		must(s.Active.healthy(10, false))
+		_, err = docker("restart", "-t", "2", id)
+		must(err)
+		must(s.Active.healthy(15, true))
+		status, second, err := processReadiness(id, readinessDeadline(5))
+		must(err)
+		if status != "held" || first == second {
+			t.Fatal("restart inherited the previous process approval")
+		}
+		restarted = true
+	}
 	must(s.apply(d, candidateRelease, true, time.Now()))
+	s.progress = nil
+	if !restarted || s.RecoveryRequired || !strings.HasPrefix(s.Health, "Passed") {
+		t.Fatal("replacement did not pass fresh verification", s.Status)
+	}
 	if s.Active.Image != candidateRelease.Image || s.Active.Volume == project || len(s.Backups) != 1 || s.Backups[0].DatabaseIdentity == "" {
 		t.Fatal("failed to commit", s.Status)
 	}

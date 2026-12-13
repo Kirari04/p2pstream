@@ -157,6 +157,7 @@ func (c *AgentConn) acquireStreamOpenAdmission(ctx context.Context) (func(), boo
 }
 
 type App struct {
+	updateProcess                      string // immutable after InitUpdateGate
 	updateHeld                         atomic.Bool
 	updateOperations                   sync.RWMutex
 	agentTunnelWrapConn                func(int, net.Conn) net.Conn // immutable test transport, nil in production

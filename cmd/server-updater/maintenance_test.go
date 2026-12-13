@@ -75,7 +75,9 @@ func TestCommitReleaseFailureReplaysWithoutRollback(t *testing.T) {
  "compose "*" ps "*) echo server;;
  "image inspect "*) echo expected;;
  "inspect "*) echo 'expected live P2PSTREAM_UPDATE_TRANSACTION=live';;
- "compose "*" exec "*) echo ready;;
+ "exec server /app/p2pstream server-health --process")
+   process=0074b882-c136-4f94-9344-5cb958171906
+   if grep -q "$process" .server-updates/control/hold; then echo ready "$process"; else echo held "$process"; fi;;
  *) exit 1;;
  esac`)
 	old := socketDir
@@ -95,8 +97,23 @@ func TestCommitReleaseFailureReplaysWithoutRollback(t *testing.T) {
 	if err = os.Mkdir(socketDir, 0755); err != nil {
 		t.Fatal(err)
 	}
+	// The journal can commit while the deployment is unavailable. Leave
+	// the hold intact and the emergency restore socket usable on timeout.
+	if err = disk.finishCommit(); err != nil {
+		t.Fatal(err)
+	}
+	disk, err = load()
+	if err != nil || !disk.RecoveryRequired || disk.CommitPhase != "" || disk.Handoff != nil {
+		t.Fatal("unverified commit did not enter recovery", disk, err)
+	}
+	if raw, err := os.ReadFile(socketDir + "/hold"); err != nil || string(raw) != "live" {
+		t.Fatal("failed verification opened the gate", string(raw), err)
+	}
 	if err = write(override, s.Active.config()); err != nil {
 		t.Fatal(err)
+	}
+	if err = disk.recover("startup", time.Now()); err != nil || disk.CommitPhase != verifying {
+		t.Fatal("did not resume process checks", err)
 	}
 	disk.progress = func(phase string) {
 		if phase == "Checking live server" {
@@ -113,7 +130,7 @@ func TestCommitReleaseFailureReplaysWithoutRollback(t *testing.T) {
 		t.Fatal("completed verification left a hold", err)
 	}
 	raw, err := os.ReadFile(socketDir + "/committed")
-	if err != nil || string(raw) != "live" || disk.CommitPhase != "" || !strings.HasPrefix(disk.Health, "Passed") {
+	if err != nil || string(raw) != "live" || disk.RecoveryRequired || disk.LastError != "" || disk.CommitPhase != "" || !strings.HasPrefix(disk.Health, "Passed") {
 		t.Fatal(disk, err)
 	}
 }

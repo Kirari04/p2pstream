@@ -312,7 +312,7 @@ func TestFinalReadinessRequiresSameProcessAndHold(t *testing.T) {
 	"image inspect "*) echo expected;;
 	"inspect "*StartedAt*) echo "$START";;
 	"inspect "*) echo 'expected live';;
-	"exec server /app/p2pstream server-health") echo "$HEALTH";;
+	"exec server /app/p2pstream server-health --process") echo "$HEALTH 0074b882-c136-4f94-9344-5cb958171906";;
 	*) exit 1;;
 	esac`)
 	d := deployment{Image: "test", Volume: "live"}
@@ -602,5 +602,79 @@ func TestUpdaterRestartResetsReadiness(t *testing.T) {
 	data, err := os.ReadFile("samples")
 	if err != nil || len(strings.Fields(string(data))) != 5 {
 		t.Fatal("expected three fresh samples after restart", string(data), err)
+	}
+}
+
+func TestCommittedProcessRestartDuringRouteCheck(t *testing.T) {
+	fakeDocker(t, `case "$*" in
+	"compose "*" ps "*) echo server;;
+	"image inspect "*) echo expected;;
+	"inspect "*) echo 'expected live P2PSTREAM_UPDATE_TRANSACTION=live';;
+	"exec server /app/p2pstream server-health --process")
+	  p=0074b882-c136-4f94-9344-5cb958171906
+	  if [ -f restarted ]; then p=312fbc85-b213-4096-a8f7-ee362959f7ae; fi
+	  if grep -q "$p" .server-updates/hold; then
+	    echo ready "$p"
+	  else
+	    echo held "$p"
+	    if [ -f restarted ]; then echo held >> replacement; fi
+	  fi;;
+	"exec server /app/p2pstream server-health public.example.org")
+	  if [ -f restarted ]; then echo checked >> routes; else touch restarted; fi
+	  echo ready;;
+	*) exit 1;;
+	esac`)
+	old := socketDir
+	socketDir = dir
+	t.Cleanup(func() { socketDir = old })
+	d := deployment{Image: "candidate", Volume: "live", Transaction: "live"}
+	if err := write(override, d.config()); err != nil {
+		t.Fatal(err)
+	}
+	s := state{Active: d, Policy: defaults(), CommitPhase: verifying}
+	s.Policy.HealthHost = "public.example.org"
+	s.Policy.TimeoutSeconds = 15
+	if err := s.finishCommit(); err != nil || s.RecoveryRequired || !strings.HasPrefix(s.Health, "Passed") {
+		t.Fatal(err, s.Health)
+	}
+	for _, path := range []string{"replacement", "routes"} {
+		raw, err := os.ReadFile(path)
+		if err != nil || len(strings.Fields(string(raw))) != 3 {
+			t.Fatal("expected three fresh checks after restart", path, string(raw), err)
+		}
+	}
+}
+
+func TestCommittedRouteFailureKeepsVerifiedProcessLive(t *testing.T) {
+	fakeDocker(t, `case "$*" in
+	"compose "*" ps "*) echo server;;
+	"image inspect "*) echo expected;;
+	"inspect "*) echo 'expected live P2PSTREAM_UPDATE_TRANSACTION=live';;
+	"exec server /app/p2pstream server-health --process")
+	  echo ready 0074b882-c136-4f94-9344-5cb958171906;;
+	"exec server /app/p2pstream server-health public.example.org")
+	  touch route-failed; exit 1;;
+	*) exit 1;;
+	esac`)
+	old := socketDir
+	socketDir = dir
+	t.Cleanup(func() { socketDir = old })
+	d := deployment{Image: "candidate", Volume: "live", Transaction: "live"}
+	if err := write(override, d.config()); err != nil {
+		t.Fatal(err)
+	}
+	s := state{Active: d, Policy: defaults(), CommitPhase: verifying, running: deployment{Image: "previous"}}
+	s.Policy.HealthHost = "public.example.org"
+	s.Policy.TimeoutSeconds = 4
+	s.Policy.Enabled = true
+	s.prepareHandoff()
+	if err := s.finishCommit(); err != nil || s.RecoveryRequired || s.Policy.Enabled || s.Handoff != nil || !strings.Contains(s.LastError, "public route") {
+		t.Fatal("expected a warning without recovery or handoff", err, s.LastError)
+	}
+	if _, err := os.Stat("route-failed"); err != nil {
+		t.Fatal("public route was not checked", err)
+	}
+	if _, err := os.Stat(socketDir + "/hold"); !os.IsNotExist(err) {
+		t.Fatal("public route failure blocked subsequent restarts", err)
 	}
 }

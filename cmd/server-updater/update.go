@@ -224,6 +224,17 @@ func (s *state) recover(reason string, start time.Time) error {
 				return s.save()
 			}
 		}
+		// A committed process that could not be verified stays fenced.
+		// Resume verification on restart, without blocking emergency restore
+		// indefinitely if the server still cannot start.
+		if s.RecoveryRequired && s.Active.Transaction != "" {
+			if _, err := os.Stat(socketDir + "/hold"); err == nil {
+				s.CommitPhase = verifying
+				return nil
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+		}
 		if err := s.releaseGate(); err != nil {
 			return err
 		}
@@ -483,7 +494,7 @@ func (s *state) finishCommit() error {
 	}
 	s.phase("Checking live server")
 	s.verifyLive()
-	if s.Active.Transaction != "" {
+	if s.Active.Transaction != "" && !s.RecoveryRequired {
 		if err := removeHold(); err != nil {
 			return err
 		}
@@ -505,17 +516,30 @@ func (s *state) liveHealth() error {
 }
 
 func (s *state) verifyLive() {
-	if err := s.liveHealth(); err != nil {
+	var err error
+	if s.Active.Transaction == "" {
+		err = s.liveHealth()
+	} else {
+		err = s.Active.verifyCommittedProcess(s.Policy.TimeoutSeconds, s.Policy.HealthHost)
+	}
+	s.RecoveryRequired = s.Active.Transaction != "" && err != nil && !errors.Is(err, errPublicRoute)
+	if err != nil {
+		log.Print("post-commit verification: ", err)
 		if s.Handoff != nil {
 			s.Handoff = nil
 			s.UpdaterWarning = "Kept the working updater after the live check failed. Retry replacement once the server is healthy."
 		}
 		s.Health = "Live check failed · " + stamp()
-		s.failed("Check the running server and public route. Traffic has resumed, so automatic rollback is unsafe.")
+		if s.RecoveryRequired {
+			s.failed("Could not verify the committed server process. New processes remain blocked. Repair the server and restart the updater or use emergency restore.")
+		} else {
+			s.failed("Check the running server and public route. Traffic has resumed, so automatic rollback is unsafe.")
+		}
 		s.Policy.Enabled = false
 		s.RetryAt = ""
 		s.record(s.Active.Version, "Health warning", s.LastError, time.Now())
 	} else {
+		s.LastError = ""
 		s.Health = "Passed · " + stamp()
 	}
 }

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const (
@@ -171,11 +173,86 @@ func (d deployment) confirmCandidate(expected candidateProcess, deadline time.Ti
 	if current != expected {
 		return errors.New("candidate changed or restarted during verification")
 	}
-	result, err := dockerTimeout(min(5*time.Second, remaining(deadline)), "exec", current.id, "/app/p2pstream", "server-health")
-	if err != nil || result != "held" {
+	// Require process-aware readiness before crossing the rollback boundary.
+	status, _, err := processReadiness(current.id, deadline)
+	if err != nil || status != "held" {
 		return readinessFailure
 	}
 	return nil
+}
+
+func processReadiness(id string, deadline time.Time) (string, string, error) {
+	out, err := dockerTimeout(min(5*time.Second, remaining(deadline)), "exec", id, "/app/p2pstream", "server-health", "--process")
+	status, process, _ := strings.Cut(out, " ")
+	if err != nil || len(process) != 36 || uuid.Validate(process) != nil || !time.Now().Before(deadline) {
+		return "", "", readinessFailure
+	}
+	return status, process, nil
+}
+
+var errPublicRoute = errors.New("public route failed on the verified server")
+
+// The journal is durable, but a restart can occur even between the last
+// probe and the atomic rename. Only the sampled process can use the grant.
+// A replacement starts over with three held samples, even during a route check.
+func (d deployment) verifyCommittedProcess(timeout uint32, host string) error {
+	deadline := readinessDeadline(timeout)
+	// Include a restarting container. Only a successful exec proves liveness.
+	id, err := d.verifiedServerID(true, deadline)
+	if err != nil {
+		return err
+	}
+	var last string
+	var held, checkingRoute bool
+	successes, routes := 0, 0
+	for ; time.Now().Before(deadline); time.Sleep(min(time.Second, time.Until(deadline))) {
+		status, process, err := processReadiness(id, deadline)
+		if err != nil || (status != "held" && status != "ready" && status != "busy") {
+			successes, routes = 0, 0
+			continue
+		}
+		if last != process || held != (status == "held") {
+			last, held = process, status == "held"
+			successes, routes = 0, 0
+		}
+		successes++
+		if successes < 3 {
+			continue
+		}
+		if held {
+			if err := write(socketDir+"/hold", []byte(d.Transaction+"\n"+process)); err != nil {
+				return err
+			}
+			successes = 0
+			continue
+		}
+		if host == "" {
+			return nil
+		}
+		// Agent-backed routes need a live server. Grant one additional
+		// window for the route, never a fresh timeout for each restart.
+		if !checkingRoute {
+			checkingRoute = true
+			deadline = readinessDeadline(timeout)
+		}
+		if routes == 3 {
+			// This local probe confirmed the process after the last GET.
+			return nil
+		}
+		if result, err := dockerTimeout(min(5*time.Second, remaining(deadline)), "exec", id, "/app/p2pstream", "server-health", host); err == nil && result == "ready" {
+			routes++
+		} else {
+			routes = 0
+		}
+	}
+	// A route failure is only a warning if the verified process still serves.
+	if checkingRoute && !held && successes >= 3 {
+		status, process, err := processReadiness(id, readinessDeadline(5))
+		if err == nil && (status == "ready" || status == "busy") && process == last {
+			return errPublicRoute
+		}
+	}
+	return readinessFailure
 }
 
 // A daemon error, OOM or signal alone does not implicate the release.
