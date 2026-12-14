@@ -67,7 +67,7 @@ docker compose ps
 
 Keep `P2PSTREAM_IMAGE` unchanged when applying settings only. To disable the browser UI, set `MANAGEMENT_UI_DISABLED=true` in `.env` and run `docker compose up -d`. The management API and agent tunnels remain available.
 
-Update a channel with `docker compose pull p2pstream` followed by `docker compose up -d p2pstream`. For a pinned tag or digest, first change `P2PSTREAM_IMAGE`. Keep a backup of application data and deployment inputs; see [Upgrades](../operations/upgrades).
+Before upgrading, [back up the active volume and deployment inputs](../operations/backup-restore). Before the first managed update, you can refresh both services with `docker compose pull` followed by `docker compose up -d`. For a pinned tag or digest, first change `P2PSTREAM_IMAGE`. After the updater creates `compose.override.yaml`, keep that file in place and use [System → Server updates](../operations/server-updates) to change versions.
 
 ## Runtime Effects
 
@@ -125,6 +125,7 @@ With loopback publishing, open `https://localhost:8081` on the server or through
 
 ## Next Steps
 
+- [Server updates](../operations/server-updates)
 - [Manual server upgrades](../operations/upgrades)
 - [Backup and restore](../operations/backup-restore)
 - [Docker reference](../reference/docker)

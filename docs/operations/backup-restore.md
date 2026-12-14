@@ -1,87 +1,102 @@
 # Backup and Restore
 
-Back up and restore the full `CONFIG_DIR`, mounted at `/data` from the `p2pstream-data` Docker volume in the recommended Compose setup.
+Back up the full `CONFIG_DIR` and the matching deployment. The standard Compose server starts on `p2pstream-data`. A managed update switches to a new volume. **Always use the volume mounted at `/data` on the active server.** Local recovery points depend on the same host and Docker storage.
 
-## Use This When
+For managed agent updates, restore the database, `agent-update-management-authority.json` and the matching catalog state together. Stable uses `agent-update-catalog-state.json` and staging uses `agent-update-catalog-state-staging.json`. Back up any external `AGENT_UPDATE_AUTHORITY_KEY_FILE` separately.
 
-Use this before upgrades, host moves, disaster recovery tests, or any change that could replace the persistent data volume.
+## Back up a Compose server
 
-## Prerequisites
+For an older release without `server-check-data --with-tls` or an existing stopped-volume archive, follow [Manual backup and restore](#manual-backup-and-restore) before upgrading.
 
-- Shell access to the Docker host or binary install host.
-- Enough storage for the SQLite database, WAL files, certificates, ACME state, and cache metadata.
-- A maintenance window if you want the simplest consistent SQLite backup.
+Use the [backup utility](https://github.com/Kirari04/p2pstream/blob/main/scripts/server-backup.py) from a trusted checkout of your release. It requires Python 3.11 or newer, Linux Docker Compose, a published GHCR image, the standard SQLite layout and permission to read the root-owned updater journal. Use a shell with access to the same Docker daemon for every step. Keep backups private and encrypted. They contain credentials, sessions and private keys.
 
-## Steps
+1. Pause automatic updates, save and wait for an idle updater. Avoid concurrent deployment changes. Schedule downtime for the full copy.
+2. From the directory containing `compose.yaml` and `.env`, verify the current mount. Compare it with **System → Server updates → Deployment and recovery details**.
 
-Run every Compose command from your deployment directory, with the same project name, ordered `-f` files, and `--env-file` options you normally use. Check the resolved `volumes.p2pstream-data.name` in `docker compose config` in a private terminal and confirm it with `docker volume inspect`; substitute it below if you changed the default.
-
-Keep a private backup of `compose.yaml`, any overrides, `.env`, the exact repository image digest used for this backup, and any optional release receipt alongside the data archive. Record the digest even if `.env` uses a mutable channel such as `latest` or `staging`; the tag alone can select a newer image and run migrations during restore. These inputs are needed to restore the matching application version and settings. Protect backups as secrets: they contain credentials, private keys, and user data.
-
-The full volume archive includes `p2pstream.db.key`. Keep a separate protected copy of this key. If you use an external SQLite path, back up the database, its sidecars and its matching `.key` file explicitly. Restore the key with mode `0600` and the server’s file ownership before startup. A missing or mismatched key prevents recovery of encrypted credentials.
-
-Before removing the original container or image, read its repository digests and save the matching `ghcr.io/kirari04/p2pstream@sha256:…` value with the backup:
-
-```bash
-container_id=$(docker compose ps -a -q p2pstream)
-image_id=$(docker inspect --format '{{.Image}}' "$container_id")
-docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_id"
-```
-
-If the image has no repository digest, retain that exact image with `docker image save` and reload it before restoring; do not substitute a mutable channel tag.
-
-1. Include at least:
-
-   ```text
-   /data/p2pstream.db
-   /data/p2pstream.db.key
-   /data/p2pstream.db-wal
-   /data/p2pstream.db-shm
-   /data/certs/
-   /data/agent-update-management-authority.json
-   /data/agent-update-catalog-state.json
+   ```bash
+   server=$(docker compose ps -q p2pstream)
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$server"
    ```
 
-   The database stores proxy config, users, sessions, agent registry, TLS metadata, and observability. The cert directory stores management TLS and public TLS material. For managed agent updates, restore the authority key and database together. Save any external `AGENT_UPDATE_AUTHORITY_KEY_FILE` separately. Staging uses `agent-update-catalog-state-staging.json`.
+3. Choose a new private directory outside the deployment. Run the utility as a host administrator.
 
-2. For the safest simple Compose backup, stop the service, copy the volume, then start it again:
+   ```bash
+   python3 /path/to/scripts/server-backup.py backup /backups/p2pstream-2026-12-12
+   ```
+
+   The utility stops the updater if running and rejects pending transactions. Before stopping the server it compares the saved Compose settings and port bindings with the containers and validates the restore configuration against the journal. If the settings differ, persist shell overrides in `.env` and recreate the affected service using the intended configuration. Keep the generated override with a managed deployment. It verifies SQLite integrity, the pinned agent authority and management TLS credentials before stopping the server and again on the stopped volume. It records the database and TLS trust fingerprints, archives the mounted data and restarts the services it stopped. Use the matching release image and backup utility. The backup includes Compose inputs, the journal when present, image digests, the project name and SHA-256 checksums. Copy the completed directory off-host. Check service status after any interruption. A directory without `checksums.json` is incomplete.
+
+The archive includes `p2pstream.db.key` for databases with encrypted credentials. Keep a separate protected copy of this key. A missing or mismatched key prevents recovery of encrypted credentials.
+
+## Restore onto a clean host
+
+For a local rollback, use [the dashboard recovery points](./server-updates#recovery) or [emergency restore](./server-updates#restore-when-the-server-is-offline) if the server is offline. For disaster recovery, use an empty deployment directory and a trusted backup. The utility refuses to overwrite an existing data volume or Compose project. Keep the old host offline to avoid concurrent writers and duplicate agent connections.
+
+```bash
+mkdir /srv/p2pstream-restored
+cd /srv/p2pstream-restored
+python3 /path/to/scripts/server-backup.py restore /backups/p2pstream-2026-12-12
+docker compose config --images
+```
+
+The utility verifies the files and compares the saved configuration with the configuration that plain `docker compose` resolves in your shell. If environment variables change the project, ports or other settings, it stops before creating volumes. Unset the conflicting variables and retry. Use the same shell for startup.
+
+The utility locates or pulls the matching images and checks that it owns each newly created volume before writing. It restores the data, repeats the database and credential checks and compares the fingerprints included with the backup. Older archives without a TLS fingerprint use their original image’s database-only check. It initializes a fresh control volume for the restored transaction, disables automatic installation and clears local recovery points and cleanup requests from the previous host. The restored Compose image is pinned to the saved digest. The dashboard keeps its saved channel, update scope, exact version pin and maintenance windows. The original backup stays intact. Review `.env`, paths and host ports before starting. Keep the generated override in place.
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+If verification fails, the utility removes the unchanged files and claimed volumes from this attempt. Review cleanup warnings before retrying in an empty directory. If the restore succeeded but guard removal failed, remove the named guard with `docker rm` and keep the restored deployment. Never start a partially restored database. Verify the deployment before enabling automatic updates.
+
+## Manual backup and restore
+
+Use this procedure for older Compose installations without the managed updater. Keep the original host offline during recovery. Run Compose from the deployment directory with the same project name, ordered `-f` files, `--env-file` options and volume mapping throughout.
+
+1. Before upgrading, save `compose.yaml`, all overrides, `.env` and any other deployment inputs in a private backup directory. Identify the running server, its active data mount and its exact image.
+
+   ```bash
+   server=$(docker compose ps -q p2pstream)
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$server"
+   docker image inspect -f '{{json .RepoDigests}}' "$(docker inspect -f '{{.Image}}' "$server")"
+   ```
+
+   Record the matching repository digest. If unavailable, tag the running image ID with a unique local tag and retain it with `docker image save`. A floating tag can change before restore.
+
+2. Stop other writers. The following commands stop the server, archive the entire mounted directory and restart the server on exit. Use a new archive path outside the deployment.
 
    ```bash
    (
-     set -eu
+     set -euC
      umask 077
-     set -C
-     docker volume inspect p2pstream-data >/dev/null
      docker compose stop p2pstream
      trap 'docker compose start p2pstream' EXIT
-     docker run --rm -v p2pstream-data:/data:ro debian:bookworm-slim \
-       tar -C /data -czf - . >p2pstream-data.tar.gz
-     tar -tzf p2pstream-data.tar.gz >/dev/null
+     docker run --rm --network none --volumes-from "$server":ro alpine:3.24.4 tar -C /data -czf - . > /backups/p2pstream-data.tar.gz
+     tar -tzf /backups/p2pstream-data.tar.gz
    )
    ```
 
-   Use a new archive filename each time. The example refuses to overwrite an existing file. Check for errors and confirm the server restarted.
+   Check for errors and confirm the server restarted. Verify that the archive contains `p2pstream.db`, any SQLite sidecars, the database key if present and `certs/` at its root. Keep an encrypted off-host copy.
 
-3. To restore, verify the archive and stop the server. Keep the original volume until you have verified the restore.
+3. To restore this or an earlier full-volume archive, use a clean host with no existing project or data volume. Verify the archive with `tar -tzf /backups/p2pstream-data.tar.gz` and restore the saved Compose inputs. Pull the saved digest or use `docker image load` for the local tag. Set the server image to that exact reference and verify it with `docker compose config --images`.
 
-   ```bash
-   tar -tzf p2pstream-data.tar.gz >/dev/null &&
-   docker compose stop p2pstream
-   ```
-
-4. Extract the backup into a **new, unused** volume.
+4. Create the stopped container and extract the trusted archive into its newly created data volume. Confirm the mount matches the saved mapping before extraction.
 
    ```bash
-   docker volume create p2pstream-restored &&
-   docker run --rm -i -v p2pstream-restored:/data debian:bookworm-slim \
-     tar --numeric-owner -C /data -xzf - <p2pstream-data.tar.gz
+   docker compose create --pull never p2pstream
+   server=$(docker compose ps -aq p2pstream)
+   docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$server"
+   docker run --rm -i --network none --volumes-from "$server" alpine:3.24.4 tar -C /data -xzf - < /backups/p2pstream-data.tar.gz
    ```
 
-5. Restore the Compose inputs and `.env` saved with the backup. Change the top-level `volumes.p2pstream-data.name` to `p2pstream-restored`, leaving the service mount unchanged. Set `P2PSTREAM_IMAGE` to the recorded `repository@sha256:…` digest (or the exact reloaded image if it had no repository digest), then start p2pstream with the restored volume:
+   After successful extraction, run `docker compose up -d --pull never` and complete [verification](#verification) before upgrading.
 
-   ```bash
-   docker compose up -d
-   ```
+## Other installations
+
+For a binary installation, stop the server, archive the entire configured data directory with ownership and permissions, and save the exact binary and environment. Include SQLite WAL and shared-memory files, certificates, ACME and cache state. Restore into an empty directory with the matching binary and configuration. If SQLite lives outside the data directory, back up the database, its WAL and shared-memory files and its matching `.key` file separately. Restore the key with mode `0600` and the server’s file ownership before startup.
+
+For custom Compose deployments, also preserve the actual volume mapping, image digests, ordered Compose files and environment. Save local-only images with `docker image save` if they cannot be pulled by digest.
 
 ## Verification
 

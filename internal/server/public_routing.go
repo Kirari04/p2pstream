@@ -306,6 +306,10 @@ func (o proxyRequestObservability) responseBytesValue() uint64 {
 
 func (a *App) publicProxyHandler(listenerID int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if a.updateHeld.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		servePublicProxyRequest(reusablePublicProxyContexts, a, listenerID, w, r)
 	}
 }

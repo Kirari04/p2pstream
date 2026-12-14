@@ -144,3 +144,17 @@ jobs:
 
       - name: Build runtime image
         run: docker build --target runtime -t p2pstream:ci .
+
+      - name: Test Compose rollback and updater replacement
+        timeout-minutes: 12
+        run: |
+          # Local release fixtures require repository digests from the containerd store.
+          if ! docker info --format '{{json .DriverStatus}}' | grep -q containerd.snapshotter; then
+            sudo mkdir -p /etc/docker
+            config=/etc/docker/daemon.json
+            sudo test -f "$config" || echo '{}' | sudo tee "$config" >/dev/null
+            sudo jq '.features["containerd-snapshotter"] = true' "$config" > "$RUNNER_TEMP/engine.json"
+            sudo cp "$RUNNER_TEMP/engine.json" "$config"
+            sudo systemctl restart docker
+          fi
+          scripts/test-server-updater.sh

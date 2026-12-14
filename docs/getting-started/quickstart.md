@@ -1,10 +1,12 @@
 # Docker Compose Quickstart
 
-Start p2pstream with Docker Compose, persist runtime state in the `p2pstream-data` volume, and open the management UI over HTTPS.
+Start p2pstream with Docker Compose, persist runtime state on a Docker volume, and open the management UI over HTTPS.
 
 ## Use This When
 
 Use this path for the normal self-hosted server deployment on a VPS, home lab host, or small private fleet. Compose starts one server container with the management UI/API on `8081`, a seeded HTTP listener on `80`, and a seeded HTTPS listener on `443`.
+
+Compose also starts the [server updater](../operations/server-updates). **The updater has host-level Docker access** through the Docker socket. The proxy has no Docker socket. Automatic installation starts disabled. For a server-only deployment, use the two-file setup and set `P2PSTREAM_UPDATER_REPLICAS=0` in `.env` before startup.
 
 ## Prerequisites
 
@@ -38,7 +40,7 @@ Use `--directory`, `--http-port`, `--https-port`, or `--management-port` to over
 
 Each script URL becomes available when the helper reaches that release channel. If it has not been published there yet, use the manual two-file setup below. The `setup-server.sh` release asset is the same channel installer: it installs the current stable image by default, or current staging with `--channel staging`, rather than pinning the release it was downloaded from. Use the manual path with an exact image tag or digest when a fixed version is needed.
 
-Keep using the deployment directory printed by the script for later Compose commands. If a download, startup, or readiness check fails, the generated files and data remain there. Resolve the reported Docker, port, or configuration error, then run `docker compose pull p2pstream && docker compose up -d p2pstream` from that directory. The generated `.env` publishes management on loopback. Open the printed local URL on the server or forward the management port over SSH, for example `ssh -L 8081:127.0.0.1:8081 user@your-server`. Run `docker compose exec p2pstream cat /data/setup-token` from the generated directory and [create the administrator](./first-login) within five minutes. Then change `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS` if agents or operators need remote access, restrict access to trusted networks, and run `docker compose up -d p2pstream`. Rerunning the fresh-install helper deliberately refuses those existing files and resources. There is no need to delete the data volume to resume.
+Keep using the deployment directory printed by the script for later Compose commands. If a download, startup, or readiness check fails, the generated files and data remain there. Resolve the reported Docker, port, or configuration error, then run `docker compose pull && docker compose up -d` from that directory. The generated `.env` publishes management on loopback. Open the printed local URL on the server or forward the management port over SSH, for example `ssh -L 8081:127.0.0.1:8081 user@your-server`. Run `docker compose exec p2pstream cat /data/setup-token` from the generated directory and [create the administrator](./first-login) within five minutes. Then change `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS` if agents or operators need remote access, restrict access to trusted networks, and run `docker compose up -d p2pstream`. Rerunning the fresh-install helper deliberately refuses those existing files and resources. There is no need to delete the data volume to resume.
 
 ## Create two files manually
 
@@ -76,14 +78,16 @@ Open `https://localhost:8081` on the server or through SSH port forwarding. The 
 
 Edit `.env` or `compose.yaml`, then run `docker compose up -d` to apply settings. To disable the browser UI while keeping the management API and agents available, set `MANAGEMENT_UI_DISABLED=true` in `.env`.
 
-Before updating, read [Upgrades](../operations/upgrades) and [back up](../operations/backup-restore) the data and matching encryption key. To update the selected channel, keep the same files and data volume.
+Before updating, read [Upgrades](../operations/upgrades) and [back up the active volume](../operations/backup-restore), including the matching database encryption key. The active volume can change after each managed update.
+
+Use **System → Server updates** to schedule upgrades. Before the first managed upgrade, you can also refresh both containers manually with the same files and volume.
 
 ```bash
-docker compose pull p2pstream
-docker compose up -d p2pstream
+docker compose pull
+docker compose up -d
 ```
 
-Supported database migrations run automatically at startup. An exact version tag or digest stays pinned until you change `P2PSTREAM_IMAGE`.
+Supported database migrations run automatically at startup. An exact image tag or digest initializes the dashboard pin. After managed activation, use the [dashboard](../operations/server-updates) to change versions and keep the generated Compose override in place.
 
 If an old server updater still manages the deployment, follow [its transition procedure](../operations/upgrades#leave-server-updater-enrollment). If only abandoned updater metadata remains in a standalone deployment, [the normal image upgrade handles it](../operations/upgrades#standalone-deployments-with-leftover-updater-state) without deleting markers or repairing Compose.
 

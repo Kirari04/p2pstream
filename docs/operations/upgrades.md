@@ -2,15 +2,17 @@
 
 Before crossing from stable v0.1.52 or earlier, or staging through v0.1.53-staging.90, [prepare the legacy installation](#prepare-an-existing-installation) first.
 
-For a normal Compose deployment, keep `compose.yaml`, `.env`, and the existing data volume. After taking a backup, update the selected image channel:
+For scheduled Compose upgrades controlled from the dashboard, see [Server updates](./server-updates). Once the updater generates a Compose override, follow that guide to keep the active image and data volume together. The manual steps below apply to standalone installations.
+
+Before the first managed activation, keep `compose.yaml`, `.env`, and the existing data volume. After taking a backup, update the selected image channel:
 
 ```bash
-docker compose pull p2pstream
-docker compose up -d p2pstream
+docker compose pull
+docker compose up -d
 docker compose logs --tail=100 p2pstream
 ```
 
-Supported database migrations run automatically at startup. No installer, host updater, or `release.json` is required. If `P2PSTREAM_IMAGE` selects an exact version tag or digest, change it to the desired release before pulling. Managed agent updates remain available under **Agents → Updates** with their own [rollout procedure](./managed-agent-updates).
+Supported database migrations run automatically at startup. No installer, host updater, or `release.json` is required. If `P2PSTREAM_IMAGE` selects an exact version tag or digest, change it to the desired release before pulling. The dashboard imports an exact version as the starting pin. After managed activation use the dashboard and preserve the generated override, journal and [active volume](./backup-restore). Managed agent updates remain available under **Agents → Updates** with their own [rollout procedure](./managed-agent-updates).
 
 An installation still controlled by an old server updater needs [the enrolled-deployment transition](#leave-server-updater-enrollment). A standalone installation with only leftover updater files uses [the normal image upgrade](#standalone-deployments-with-leftover-updater-state).
 

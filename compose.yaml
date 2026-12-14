@@ -35,9 +35,43 @@ services:
       - "${P2PSTREAM_HTTP_PORT:-80}:80"
       - "${P2PSTREAM_HTTPS_PORT:-443}:443"
       - "${P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS:-}:${P2PSTREAM_MANAGEMENT_PORT:-8081}:8081"
+    group_add: ["65532"]
     volumes:
       - p2pstream-data:/data
+      - updater-control:/run/p2pstream-updates:ro
+
+  # Docker access is host-equivalent. Only this service controls deployments.
+  server-updater:
+    scale: ${P2PSTREAM_UPDATER_REPLICAS:-1}
+    image: "${P2PSTREAM_IMAGE:-ghcr.io/kirari04/p2pstream:latest}"
+    command: ["/app/p2pstream-server-updater", "serve"]
+    user: "0:65532"
+    working_dir: /deployment
+    restart: unless-stopped
+    depends_on:
+      - p2pstream
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
+      - /data:rw,nosuid,nodev,noexec
+    environment:
+      COMPOSE_PROJECT_NAME: "${COMPOSE_PROJECT_NAME}"
+      DOCKER_CONFIG: /tmp/docker
+      HOME: /tmp
+    volumes:
+      - type: bind
+        source: "${P2PSTREAM_DOCKER_SOCKET:-/var/run/docker.sock}"
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
+      - .:/deployment
+      - updater-control:/run/p2pstream-updates
 
 volumes:
+  updater-control:
   p2pstream-data:
     name: p2pstream-data

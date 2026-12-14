@@ -458,6 +458,11 @@ func (a *App) CreateAgentUpdateCampaign(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
+	endOperation, err := a.beginUpdateOperation(updaterDir)
+	if err != nil {
+		return nil, err
+	}
+	defer endOperation()
 	name := strings.TrimSpace(req.Msg.Name)
 	if name == "" || len(name) > 128 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("campaign name must contain 1-128 characters"))
@@ -640,6 +645,11 @@ func (a *App) changeAgentUpdateCampaignState(ctx context.Context, req *connect.R
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
+	endOperation, err := a.beginUpdateOperation(updaterDir)
+	if err != nil {
+		return nil, err
+	}
+	defer endOperation()
 	if req.Msg.CampaignId <= 0 || req.Msg.ExpectedGeneration <= 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("campaign_id and expected_generation are required"))
 	}
@@ -753,6 +763,11 @@ func (a *App) RetryAgentUpdateAssignments(ctx context.Context, req *connect.Requ
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
+	endOperation, err := a.beginUpdateOperation(updaterDir)
+	if err != nil {
+		return nil, err
+	}
+	defer endOperation()
 	if req.Msg.CampaignId <= 0 || req.Msg.ExpectedCampaignGeneration <= 0 || len(req.Msg.AssignmentIds) == 0 || len(req.Msg.AssignmentIds) > agentUpdateMaxAgents {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("campaign, generation, and bounded assignment_ids are required"))
 	}

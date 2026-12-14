@@ -22,3 +22,6 @@ p2pstream.db-shm
 p2pstream.db-wal
 p2pstream-data/
 *.log
+
+.server-updates/
+compose.override.yaml

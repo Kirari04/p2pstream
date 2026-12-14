@@ -33,6 +33,9 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// AgentManagementServiceServerUpdatesProcedure is the fully-qualified name of the
+	// AgentManagementService's ServerUpdates RPC.
+	AgentManagementServiceServerUpdatesProcedure = "/p2pstream.v1.AgentManagementService/ServerUpdates"
 	// AgentManagementServiceReportStatsProcedure is the fully-qualified name of the
 	// AgentManagementService's ReportStats RPC.
 	AgentManagementServiceReportStatsProcedure = "/p2pstream.v1.AgentManagementService/ReportStats"
@@ -382,6 +385,7 @@ const (
 
 // AgentManagementServiceClient is a client for the p2pstream.v1.AgentManagementService service.
 type AgentManagementServiceClient interface {
+	ServerUpdates(context.Context, *connect.Request[v1.ServerUpdatesRequest]) (*connect.Response[v1.ServerUpdatesResponse], error)
 	ReportStats(context.Context, *connect.Request[v1.AgentStatsRequest]) (*connect.Response[v1.AgentStatsResponse], error)
 	GetManagementTlsRotation(context.Context, *connect.Request[v1.GetManagementTlsRotationRequest]) (*connect.Response[v1.GetManagementTlsRotationResponse], error)
 	StageManagementTlsRotation(context.Context, *connect.Request[v1.StageManagementTlsRotationRequest]) (*connect.Response[v1.StageManagementTlsRotationResponse], error)
@@ -510,6 +514,12 @@ func NewAgentManagementServiceClient(httpClient connect.HTTPClient, baseURL stri
 	baseURL = strings.TrimRight(baseURL, "/")
 	agentManagementServiceMethods := v1.File_proto_p2pstream_v1_management_proto.Services().ByName("AgentManagementService").Methods()
 	return &agentManagementServiceClient{
+		serverUpdates: connect.NewClient[v1.ServerUpdatesRequest, v1.ServerUpdatesResponse](
+			httpClient,
+			baseURL+AgentManagementServiceServerUpdatesProcedure,
+			connect.WithSchema(agentManagementServiceMethods.ByName("ServerUpdates")),
+			connect.WithClientOptions(opts...),
+		),
 		reportStats: connect.NewClient[v1.AgentStatsRequest, v1.AgentStatsResponse](
 			httpClient,
 			baseURL+AgentManagementServiceReportStatsProcedure,
@@ -1205,6 +1215,7 @@ func NewAgentManagementServiceClient(httpClient connect.HTTPClient, baseURL stri
 
 // agentManagementServiceClient implements AgentManagementServiceClient.
 type agentManagementServiceClient struct {
+	serverUpdates                        *connect.Client[v1.ServerUpdatesRequest, v1.ServerUpdatesResponse]
 	reportStats                          *connect.Client[v1.AgentStatsRequest, v1.AgentStatsResponse]
 	getManagementTlsRotation             *connect.Client[v1.GetManagementTlsRotationRequest, v1.GetManagementTlsRotationResponse]
 	stageManagementTlsRotation           *connect.Client[v1.StageManagementTlsRotationRequest, v1.StageManagementTlsRotationResponse]
@@ -1320,6 +1331,11 @@ type agentManagementServiceClient struct {
 	deletePublicRetryRule                *connect.Client[v1.DeletePublicRetryRuleRequest, v1.DeletePublicRetryRuleResponse]
 	updatePublicCacheSettings            *connect.Client[v1.UpdatePublicCacheSettingsRequest, v1.UpdatePublicCacheSettingsResponse]
 	purgePublicCache                     *connect.Client[v1.PurgePublicCacheRequest, v1.PurgePublicCacheResponse]
+}
+
+// ServerUpdates calls p2pstream.v1.AgentManagementService.ServerUpdates.
+func (c *agentManagementServiceClient) ServerUpdates(ctx context.Context, req *connect.Request[v1.ServerUpdatesRequest]) (*connect.Response[v1.ServerUpdatesResponse], error) {
+	return c.serverUpdates.CallUnary(ctx, req)
 }
 
 // ReportStats calls p2pstream.v1.AgentManagementService.ReportStats.
@@ -1931,6 +1947,7 @@ func (c *agentManagementServiceClient) PurgePublicCache(ctx context.Context, req
 // AgentManagementServiceHandler is an implementation of the p2pstream.v1.AgentManagementService
 // service.
 type AgentManagementServiceHandler interface {
+	ServerUpdates(context.Context, *connect.Request[v1.ServerUpdatesRequest]) (*connect.Response[v1.ServerUpdatesResponse], error)
 	ReportStats(context.Context, *connect.Request[v1.AgentStatsRequest]) (*connect.Response[v1.AgentStatsResponse], error)
 	GetManagementTlsRotation(context.Context, *connect.Request[v1.GetManagementTlsRotationRequest]) (*connect.Response[v1.GetManagementTlsRotationResponse], error)
 	StageManagementTlsRotation(context.Context, *connect.Request[v1.StageManagementTlsRotationRequest]) (*connect.Response[v1.StageManagementTlsRotationResponse], error)
@@ -2055,6 +2072,12 @@ type AgentManagementServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewAgentManagementServiceHandler(svc AgentManagementServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	agentManagementServiceMethods := v1.File_proto_p2pstream_v1_management_proto.Services().ByName("AgentManagementService").Methods()
+	agentManagementServiceServerUpdatesHandler := connect.NewUnaryHandler(
+		AgentManagementServiceServerUpdatesProcedure,
+		svc.ServerUpdates,
+		connect.WithSchema(agentManagementServiceMethods.ByName("ServerUpdates")),
+		connect.WithHandlerOptions(opts...),
+	)
 	agentManagementServiceReportStatsHandler := connect.NewUnaryHandler(
 		AgentManagementServiceReportStatsProcedure,
 		svc.ReportStats,
@@ -2747,6 +2770,8 @@ func NewAgentManagementServiceHandler(svc AgentManagementServiceHandler, opts ..
 	)
 	return "/p2pstream.v1.AgentManagementService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case AgentManagementServiceServerUpdatesProcedure:
+			agentManagementServiceServerUpdatesHandler.ServeHTTP(w, r)
 		case AgentManagementServiceReportStatsProcedure:
 			agentManagementServiceReportStatsHandler.ServeHTTP(w, r)
 		case AgentManagementServiceGetManagementTlsRotationProcedure:
@@ -2985,6 +3010,10 @@ func NewAgentManagementServiceHandler(svc AgentManagementServiceHandler, opts ..
 
 // UnimplementedAgentManagementServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedAgentManagementServiceHandler struct{}
+
+func (UnimplementedAgentManagementServiceHandler) ServerUpdates(context.Context, *connect.Request[v1.ServerUpdatesRequest]) (*connect.Response[v1.ServerUpdatesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("p2pstream.v1.AgentManagementService.ServerUpdates is not implemented"))
+}
 
 func (UnimplementedAgentManagementServiceHandler) ReportStats(context.Context, *connect.Request[v1.AgentStatsRequest]) (*connect.Response[v1.AgentStatsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("p2pstream.v1.AgentManagementService.ReportStats is not implemented"))

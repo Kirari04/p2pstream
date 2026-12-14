@@ -78,18 +78,27 @@ func openSecretCodec(dsn string) (secretCodec, error) {
 				return secretCodec{}, err
 			}
 		}
-		info, err := os.Lstat(name)
-		if err != nil {
-			return secretCodec{}, err
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 || (os.Geteuid() != 0 && info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid())) {
-			return secretCodec{}, fmt.Errorf("unsafe database key file %s (expected private 32-byte file)", name)
-		}
-		key, err = os.ReadFile(name)
-		if err != nil {
-			return secretCodec{}, err
-		}
+		return loadSecretCodec(name)
 	}
+	return newSecretCodec(key)
+}
+
+func loadSecretCodec(name string) (secretCodec, error) {
+	info, err := os.Lstat(name)
+	if err != nil {
+		return secretCodec{}, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 || (os.Geteuid() != 0 && info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid())) {
+		return secretCodec{}, fmt.Errorf("unsafe database key file %s (expected private 32-byte file)", name)
+	}
+	key, err := os.ReadFile(name)
+	if err != nil {
+		return secretCodec{}, err
+	}
+	return newSecretCodec(key)
+}
+
+func newSecretCodec(key []byte) (secretCodec, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return secretCodec{}, err
@@ -128,6 +137,64 @@ func (c secretCodec) connect(conn *sqlite3.SQLiteConn) error {
 	return conn.RegisterFunc("secret_open", c.open, true)
 }
 
+var secretScopes = []string{
+	"environments.access_token",
+	"public_route_targets.upstream_basic_auth_password",
+	"public_route_target_upstream_headers.value",
+	"public_tls_dns_credentials.api_token",
+	"public_waf_captcha_providers.secret_key",
+	"public_waf_settings.cookie_signing_secret",
+	"public_geo_ip_settings.maxmind_license_key",
+}
+
+// VerifyStoredSecrets authenticates saved credentials on a read-only snapshot.
+// Legacy databases have no encryption marker and need no key until first startup.
+func VerifyStoredSecrets(tx *sql.Tx, path string) error {
+	var version int
+	if err := tx.QueryRow("PRAGMA application_id").Scan(&version); err != nil {
+		return err
+	}
+	if version == 0 {
+		// Plaintext databases may predate the key. If present, startup
+		// will reuse it for migration and requires a valid private key.
+		_, err := loadSecretCodec(path + ".key")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if version != secretFormat {
+		return errors.New("unsupported database application ID")
+	}
+	codec, err := loadSecretCodec(path + ".key")
+	if err != nil {
+		return err
+	}
+	for _, scope := range secretScopes {
+		table, column, _ := strings.Cut(scope, ".")
+		rows, err := tx.Query(fmt.Sprintf("SELECT id,%s FROM %s WHERE %s<>''", column, table, column))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			var value string
+			if err := rows.Scan(&id, &value); err != nil {
+				rows.Close()
+				return err
+			}
+			if _, err := codec.open(scope, id, value); err != nil {
+				rows.Close()
+				return fmt.Errorf("verify %s (restore the matching database key): %w", scope, err)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Mark the data format in the SQLite header in the same transaction. Never
 // silently re-encrypt an unreadable ciphertext as a legacy plaintext.
 func initializeSecrets(database *sql.DB) error {
@@ -143,7 +210,7 @@ func initializeSecrets(database *sql.DB) error {
 	if version != 0 && version != secretFormat {
 		return errors.New("unsupported database application ID")
 	}
-	for _, scope := range []string{"environments.access_token", "public_route_targets.upstream_basic_auth_password", "public_route_target_upstream_headers.value", "public_tls_dns_credentials.api_token", "public_waf_captcha_providers.secret_key", "public_waf_settings.cookie_signing_secret", "public_geo_ip_settings.maxmind_license_key"} {
+	for _, scope := range secretScopes {
 		table, column, _ := strings.Cut(scope, ".")
 		if version == 0 {
 			if _, err := tx.Exec(fmt.Sprintf("UPDATE %s SET %s=secret_seal(?,id,%s) WHERE %s<>''", table, column, column, column), scope); err != nil {

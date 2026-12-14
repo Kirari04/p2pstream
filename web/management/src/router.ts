@@ -44,6 +44,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: 'environments', name: 'settings-environments', component: SettingsEnvironments },
       { path: 'api-tokens', name: 'settings-api-tokens', component: SettingsApiTokens },
+      { path: 'server-updates', name: 'settings-server-updates', component: () => import('./views/SettingsServerUpdates.vue') },
       { path: 'management-tls', name: 'settings-management-tls', component: SettingsManagementTls },
       { path: 'management-tls/rotation', name: 'settings-management-tls-rotation', component: SettingsManagementTlsRotation },
     ],

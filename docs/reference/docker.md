@@ -2,6 +2,8 @@
 
 Docker Compose is the recommended p2pstream server deployment path.
 
+Compose also starts the [server updater](../operations/server-updates). **The updater has host-level Docker access** through the Docker socket. The proxy has no Docker socket. Automatic installation starts disabled. For a server-only deployment, use the two-file setup and set `P2PSTREAM_UPDATER_REPLICAS=0` in `.env` before startup.
+
 ## Exact Fields And Defaults
 
 Released images are published at:
@@ -66,7 +68,7 @@ Normal deployment needs only `compose.yaml` and `.env`; `release.json` is option
 
 The plain bundle uses the same `latest` default as the quickstart; unpacking a versioned archive alone does not select that image version. The optional preparation tool writes the selected digest into `.env`. If unpacking by hand, set `P2PSTREAM_IMAGE` yourself to select a different tag or digest.
 
-When using this optional tool for an upgrade, prepare the selected release in a separate directory and transfer its image pin into your existing `.env`. Otherwise use the normal Compose pull/up procedure. See [Upgrades](../operations/upgrades).
+For [manual upgrades](../operations/upgrades), prepare the selected release in a separate directory and transfer its image pin into your existing `.env`. Once the updater creates `compose.override.yaml`, the generated image digests take precedence. Use [Server updates](../operations/server-updates) to change versions.
 
 Release publication uploads all assets to a draft, downloads and verifies them, and then publishes. Enable [GitHub release immutability](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes) in repository settings to enforce locked tags/assets at publication. The workflow reports whether GitHub actually marked the release immutable. Existing releases are not retroactively renamed or modified. OCI digests pin content; version names alone do not guarantee GitHub assets are immutable. Publisher and GitHub HTTPS remain the trust source; this workflow does not independently verify release attestations or implement publisher signatures.
 

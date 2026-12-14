@@ -342,7 +342,7 @@ class SetupServerTests(unittest.TestCase):
                 self.assertNotIn('Setup token:', result.stdout)
                 self.assertIn('retained', result.stderr)
                 self.assertIn('docker logs p2pstream', result.stderr)
-                self.assertIn('docker compose pull p2pstream && docker compose up -d p2pstream', result.stderr)
+                self.assertIn('docker compose pull && docker compose up -d', result.stderr)
                 self.assertTrue((destination / '.env').exists())
                 calls = self.calls('docker')[before:]
                 self.assertFalse(any(word in c['args'] for c in calls for word in ('rm', 'down')))

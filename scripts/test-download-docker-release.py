@@ -89,7 +89,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('${MANAGEMENT_UI_DISABLED:-false}', compose)
         self.assertIn('${P2PSTREAM_IMAGE:', compose)
         self.assertIn('P2PSTREAM_IMAGE=ghcr.io/kirari04/p2pstream@sha256:', env)
-        self.assertNotIn('server-updater', compose)
+        self.assertIn('server-updater:', compose)
         self.assertEqual((self.destination / '.env').stat().st_mode & 0o777, 0o600)
 
     @unittest.skipUnless(shutil.which('docker'), 'Docker Compose is not installed')
@@ -108,7 +108,14 @@ class ReleaseTests(unittest.TestCase):
         server = model['services']['p2pstream']
         self.assertEqual(server['environment']['MANAGEMENT_UI_DISABLED'], 'true')
         self.assertEqual(server['image'], json.loads((self.destination / 'release.json').read_text())['image'])
-        self.assertEqual(set(model['services']), {'p2pstream'})
+        self.assertEqual(set(model['services']), {'p2pstream', 'server-updater'})
+        updater = model['services']['server-updater']
+        self.assertEqual(updater['image'], server['image'])
+        self.assertEqual(updater['environment']['COMPOSE_PROJECT_NAME'], 'download-test')
+        self.assertNotIn('/var/run/docker.sock', str(server))
+        self.assertIn('/var/run/docker.sock', str(updater))
+        control = next(v for v in server['volumes'] if v['source'] == 'updater-control')
+        self.assertTrue(control['read_only'])
 
     def test_existing_directory_is_untouched(self):
         self.destination.mkdir()

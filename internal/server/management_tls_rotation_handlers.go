@@ -31,6 +31,11 @@ func (a *App) StageManagementTlsRotation(ctx context.Context, req *connect.Reque
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
+	endOperation, err := a.beginUpdateOperation(updaterDir)
+	if err != nil {
+		return nil, err
+	}
+	defer endOperation()
 	if a.ManagementTLS == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("management TLS rotation is unavailable"))
 	}
@@ -48,6 +53,11 @@ func (a *App) GenerateManagementTlsRotation(ctx context.Context, req *connect.Re
 	if _, err := a.requireAdmin(ctx, req.Header()); err != nil {
 		return nil, err
 	}
+	endOperation, err := a.beginUpdateOperation(updaterDir)
+	if err != nil {
+		return nil, err
+	}
+	defer endOperation()
 	if a.ManagementTLS == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("management TLS rotation is unavailable"))
 	}
