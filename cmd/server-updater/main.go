@@ -90,6 +90,7 @@ func (c *controller) request(q *pb.ServerUpdatesRequest) (*pb.ServerUpdatesRespo
 			return nil, err
 		}
 		s.Policy = q.Policy
+		s.FollowComposeChannel = false
 		s.StagedImage = ""
 		s.RetryAt = ""
 		s.Revision++
@@ -226,9 +227,8 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *state) adopt(current deployment) {
-	// Only a pristine floating policy follows the deployment's channel.
-	// A saved policy or an existing pin always needs an explicit change.
-	if current.exactReference() || (s.Revision == 1 && s.Policy.Pin == "") {
+	// Revision also advances on manual upgrades and failed attempts.
+	if current.exactReference() || (s.FollowComposeChannel && s.Policy.Pin == "") {
 		s.Policy.Channel = current.channel()
 	}
 	if current.exactReference() {

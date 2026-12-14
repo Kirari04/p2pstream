@@ -25,6 +25,8 @@ Use local Linux Docker Engine, the standard SQLite data volume and HTTPS on cont
 
 The updater keeps its journal and settings in `.server-updates/` in the deployment directory. The first managed activation writes `compose.override.yaml` to pin the server and updater image digests and the active data volume. **Always use plain `docker compose` from that directory after activation.** Running only the base file with `-f compose.yaml` selects an obsolete database. When the control volume holds a newer commit, the original server refuses traffic. Do not edit the generated override, change the project name, prune images or volumes, or run a second deployment against these data volumes.
 
+Before the first managed activation, switching between the Compose tags `latest` and `staging` also changes the default channel. Once you save a policy in the dashboard, the updater keeps your chosen channel across floating tag changes.
+
 An exact release tag or digest in `P2PSTREAM_IMAGE` initializes the dashboard pin to the running version. Change or clear that pin explicitly to follow newer releases. Once the override exists the dashboard controls the image. Editing the original image variable cannot replace the active digest.
 
 ## Configure in the dashboard
@@ -100,7 +102,7 @@ During replacement, look for a temporary container named `p2pstream-replace-…`
 
 ### Restore when the server is offline
 
-If rollback restores the previous image and volume but its health check fails, the updater records **Recovery required** and turns off automatic updates. It keeps the emergency restore command available. If you repair the server directly, restart the updater once the server is healthy. Automatic updates stay off until you enable them again.
+If an emergency restore fails and the previous server was awaiting verification, the updater starts it with writes blocked and repeats the process checks. If rollback restores the previous image and volume but its health check fails, the updater records **Recovery required** and turns off automatic updates. It keeps the emergency restore command available. If you repair the server directly, restart the updater once the server is healthy. Automatic updates stay off until you enable them again.
 
 Use the dashboard whenever it is available and allows recovery. If the server is stopped or unhealthy and the updater is running, a Docker administrator can restore a local recovery point. Keep the existing server container, its image and both data volumes. Inspect the `status` output above and choose the exact `Saved` timestamp from `Backups`.
 

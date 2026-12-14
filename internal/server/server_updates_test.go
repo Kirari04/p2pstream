@@ -237,5 +237,14 @@ func TestUpdateGateRevalidatesRestartDuringCommit(t *testing.T) {
 	late.proxyMu.Lock()
 	late.proxyServiceActive = true
 	late.proxyMu.Unlock()
+	time.Sleep(600 * time.Millisecond)
+	if !late.updateHeld.Load() {
+		t.Fatal("hold removal approved the wrong process")
+	}
+	normal := &App{DB: newServerTestDB(t), proxyServiceActive: true}
+	if err := normal.initUpdateGate(t.Context(), dir, "candidate"); err != nil || normal.updateHeld.Load() {
+		t.Fatal("normal restart after completed verification was blocked", err)
+	}
+	approve(late)
 	wait(late)
 }

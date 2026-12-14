@@ -165,7 +165,7 @@ func (d deployment) runningProcess(deadline time.Time) (candidateProcess, error)
 	return candidateProcess{id, started}, nil
 }
 
-func (d deployment) confirmCandidate(expected candidateProcess, deadline time.Time) error {
+func (d deployment) confirmCandidate(expected candidateProcess, instance string, deadline time.Time) error {
 	current, err := d.runningProcess(deadline)
 	if err != nil {
 		return err
@@ -174,8 +174,8 @@ func (d deployment) confirmCandidate(expected candidateProcess, deadline time.Ti
 		return errors.New("candidate changed or restarted during verification")
 	}
 	// Require process-aware readiness before crossing the rollback boundary.
-	status, _, err := processReadiness(current.id, deadline)
-	if err != nil || status != "held" {
+	status, actual, err := processReadiness(current.id, deadline)
+	if err != nil || status != "held" || actual != instance {
 		return readinessFailure
 	}
 	return nil
@@ -192,20 +192,40 @@ func processReadiness(id string, deadline time.Time) (string, string, error) {
 
 var errPublicRoute = errors.New("public route failed on the verified server")
 
+// A restart can race the last probe. A process that saw the old grant
+// stays held after unlink. Restore the hold and sample it from scratch.
+func (d deployment) completeVerification(id, expected string, deadline time.Time) (bool, error) {
+	if err := removeHold(); err != nil {
+		return false, err
+	}
+	status, process, err := processReadiness(id, deadline)
+	if err == nil && process == expected && (status == "ready" || status == "busy") {
+		return true, nil
+	}
+	return false, write(socketDir+"/hold", []byte(d.Transaction))
+}
+
 // The journal is durable, but a restart can occur even between the last
 // probe and the atomic rename. Only the sampled process can use the grant.
 // A replacement starts over with three held samples, even during a route check.
 func (d deployment) verifyCommittedProcess(timeout uint32, host string) error {
 	deadline := readinessDeadline(timeout)
-	// Include a restarting container. Only a successful exec proves liveness.
-	id, err := d.verifiedServerID(true, deadline)
-	if err != nil {
-		return err
-	}
-	var last string
+	var id, last string
 	var held, checkingRoute bool
 	successes, routes := 0, 0
 	for ; time.Now().Before(deadline); time.Sleep(min(time.Second, time.Until(deadline))) {
+		if id == "" {
+			// The daemon can be briefly unavailable during startup. Never
+			// retry a positively identified deployment mismatch.
+			var err error
+			id, err = d.verifiedServerID(true, deadline)
+			if errors.Is(err, errDeploymentMismatch) || errors.Is(err, errOverrideChanged) {
+				return err
+			}
+			if err != nil {
+				continue
+			}
+		}
 		status, process, err := processReadiness(id, deadline)
 		if err != nil || (status != "held" && status != "ready" && status != "busy") {
 			successes, routes = 0, 0
@@ -226,18 +246,19 @@ func (d deployment) verifyCommittedProcess(timeout uint32, host string) error {
 			successes = 0
 			continue
 		}
-		if host == "" {
-			return nil
+		if host == "" || routes == 3 {
+			done, err := d.completeVerification(id, process, deadline)
+			if err != nil || done {
+				return err
+			}
+			id, successes, routes = "", 0, 0
+			continue
 		}
 		// Agent-backed routes need a live server. Grant one additional
 		// window for the route, never a fresh timeout for each restart.
 		if !checkingRoute {
 			checkingRoute = true
 			deadline = readinessDeadline(timeout)
-		}
-		if routes == 3 {
-			// This local probe confirmed the process after the last GET.
-			return nil
 		}
 		if result, err := dockerTimeout(min(5*time.Second, remaining(deadline)), "exec", id, "/app/p2pstream", "server-health", host); err == nil && result == "ready" {
 			routes++
@@ -247,8 +268,11 @@ func (d deployment) verifyCommittedProcess(timeout uint32, host string) error {
 	}
 	// A route failure is only a warning if the verified process still serves.
 	if checkingRoute && !held && successes >= 3 {
-		status, process, err := processReadiness(id, readinessDeadline(5))
-		if err == nil && (status == "ready" || status == "busy") && process == last {
+		done, err := d.completeVerification(id, last, readinessDeadline(5))
+		if err != nil {
+			return err
+		}
+		if done {
 			return errPublicRoute
 		}
 	}

@@ -312,13 +312,15 @@ func TestFinalReadinessRequiresSameProcessAndHold(t *testing.T) {
 	"image inspect "*) echo expected;;
 	"inspect "*StartedAt*) echo "$START";;
 	"inspect "*) echo 'expected live';;
-	"exec server /app/p2pstream server-health --process") echo "$HEALTH 0074b882-c136-4f94-9344-5cb958171906";;
+	"exec server /app/p2pstream server-health --process") echo "$HEALTH $PROCESS";;
 	*) exit 1;;
 	esac`)
 	d := deployment{Image: "test", Volume: "live"}
 	if err := write(override, d.config()); err != nil {
 		t.Fatal(err)
 	}
+	const instance = "0074b882-c136-4f94-9344-5cb958171906"
+	t.Setenv("PROCESS", instance)
 	for _, tc := range []struct {
 		id, start, health string
 		ok                bool
@@ -333,10 +335,15 @@ func TestFinalReadinessRequiresSameProcessAndHold(t *testing.T) {
 		t.Setenv("ID", tc.id)
 		t.Setenv("START", tc.start)
 		t.Setenv("HEALTH", tc.health)
-		err := d.confirmCandidate(candidateProcess{"server", "first"}, readinessDeadline(5))
+		err := d.confirmCandidate(candidateProcess{"server", "first"}, instance, readinessDeadline(5))
 		if (err == nil) != tc.ok {
 			t.Fatal(tc, err)
 		}
+	}
+	t.Setenv("HEALTH", "held")
+	t.Setenv("PROCESS", "312fbc85-b213-4096-a8f7-ee362959f7ae")
+	if err := d.confirmCandidate(candidateProcess{"server", "first"}, instance, readinessDeadline(5)); err == nil {
+		t.Fatal("accepted a replacement between inspect and the final probe")
 	}
 }
 
@@ -528,7 +535,7 @@ func TestAdoptFloatingChannel(t *testing.T) {
 		revision  uint64
 		pin, want string
 	}{{1, "", "staging"}, {2, "", "stable"}, {1, "v1.0.0", "stable"}} {
-		s := state{Policy: defaults(), Revision: tc.revision, Active: deployment{Version: "v1.0.0", Reference: registry + ":latest"}}
+		s := state{Policy: defaults(), FollowComposeChannel: tc.revision == 1, Revision: tc.revision, Active: deployment{Version: "v1.0.0", Reference: registry + ":latest"}}
 		s.Policy.Pin = tc.pin
 		s.adopt(staging)
 		if s.Policy.Channel != tc.want || s.Policy.Pin != tc.pin || s.Active != staging {
@@ -583,7 +590,7 @@ func TestUpdaterRestartResetsReadiness(t *testing.T) {
 	fakeDocker(t, `case "$1" in
 	compose) echo same;;
 	inspect) echo sample >> samples
-	if [ "$(wc -l < samples)" -le 2 ]; then echo 'target first'; else echo 'target second'; fi;;
+	if [ "$(wc -l < samples)" -le 5 ]; then echo 'target first'; else echo 'target second'; fi;;
 	esac`)
 	old := socketDir
 	socketDir = "."
@@ -600,7 +607,7 @@ func TestUpdaterRestartResetsReadiness(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile("samples")
-	if err != nil || len(strings.Fields(string(data))) != 5 {
+	if err != nil || len(strings.Fields(string(data))) != 12 {
 		t.Fatal("expected three fresh samples after restart", string(data), err)
 	}
 }
@@ -613,7 +620,7 @@ func TestCommittedProcessRestartDuringRouteCheck(t *testing.T) {
 	"exec server /app/p2pstream server-health --process")
 	  p=0074b882-c136-4f94-9344-5cb958171906
 	  if [ -f restarted ]; then p=312fbc85-b213-4096-a8f7-ee362959f7ae; fi
-	  if grep -q "$p" .server-updates/hold; then
+	  if [ ! -e .server-updates/hold ] || grep -q "$p" .server-updates/hold; then
 	    echo ready "$p"
 	  else
 	    echo held "$p"
@@ -676,5 +683,111 @@ func TestCommittedRouteFailureKeepsVerifiedProcessLive(t *testing.T) {
 	}
 	if _, err := os.Stat(socketDir + "/hold"); !os.IsNotExist(err) {
 		t.Fatal("public route failure blocked subsequent restarts", err)
+	}
+}
+
+func TestComposeChannelOwnershipSurvivesRestart(t *testing.T) {
+	fakeDocker(t, "exit 1")
+	stable := deployment{Version: "v1.0.0", Reference: registry + ":latest"}
+	staging := deployment{Version: "v1.0.1-staging.1", Reference: registry + ":staging"}
+	// Migrate an untouched journal that did not yet track policy ownership.
+	s := &state{Active: stable, Policy: defaults(), Revision: 1}
+	for _, current := range []deployment{staging, stable} {
+		if err := s.save(); err != nil {
+			t.Fatal(err)
+		}
+		revision := s.Revision
+		var err error
+		s, err = load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.adopt(current)
+		if s.Revision != revision+1 || s.Policy.Channel != current.channel() {
+			t.Fatal("manual adoption lost the default channel", s.Policy.Channel, s.Revision)
+		}
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	c := controller{view: s.snapshot()}
+	if _, err := c.request(&pb.ServerUpdatesRequest{Action: "save", Policy: defaults(), Revision: c.view.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.adopt(staging)
+	if s.Policy.Channel != "stable" {
+		t.Fatal("overrode an explicitly saved channel")
+	}
+	staging.Reference = registry + ":" + staging.Version
+	s.adopt(staging)
+	if s.Policy.Pin != staging.Version || s.Policy.Channel != "staging" {
+		t.Fatal("exact reference did not initialize a matching pin")
+	}
+}
+
+func TestCommitRetriesLookupAndReapprovesLateRestart(t *testing.T) {
+	fakeDocker(t, `case "$*" in
+	"compose "*" ps "*) echo server;;
+	"image inspect "*)
+	  if [ ! -f retried ]; then touch retried; exit 1; fi
+	  echo expected;;
+	"inspect "*) echo 'expected live P2PSTREAM_UPDATE_TRANSACTION=live';;
+	"exec server /app/p2pstream server-health --process")
+	  hold=.server-updates/hold
+	  if [ ! -f "$hold" ]; then touch restart; fi
+	  if [ ! -f restart ]; then
+	    echo ready 0074b882-c136-4f94-9344-5cb958171906
+	  else
+	    process=312fbc85-b213-4096-a8f7-ee362959f7ae
+	    if [ -f approved ] || grep -qs "$process" "$hold"; then
+	      touch approved; echo ready "$process"
+	    else
+	      if [ -f "$hold" ]; then echo held >> checked; fi
+	      echo held "$process"
+	    fi
+	  fi;;
+	*) exit 1;;
+	esac`)
+	old := socketDir
+	socketDir = dir
+	t.Cleanup(func() { socketDir = old })
+	d := deployment{Image: "candidate", Volume: "live", Transaction: "live"}
+	if err := write(override, d.config()); err != nil {
+		t.Fatal(err)
+	}
+	s := state{Active: d, Policy: defaults(), CommitPhase: verifying}
+	s.Policy.TimeoutSeconds = 15
+	if err := s.finishCommit(); err != nil || s.RecoveryRequired || !strings.HasPrefix(s.Health, "Passed") {
+		t.Fatal("verification failed", err, s.Health)
+	}
+	raw, err := os.ReadFile("checked")
+	if err != nil || len(strings.Fields(string(raw))) != 3 {
+		t.Fatal("late replacement did not receive three fresh checks", string(raw), err)
+	}
+	if _, err := os.Stat(socketDir + "/hold"); !os.IsNotExist(err) {
+		t.Fatal("hold left behind after successful revalidation", err)
+	}
+}
+
+func TestCommittedDeploymentMismatchStopsBeforeGrant(t *testing.T) {
+	fakeDocker(t, `case "$1" in
+	compose) echo server;;
+	image) echo expected;;
+	inspect) echo 'expected wrong P2PSTREAM_UPDATE_TRANSACTION=live';;
+	exec) touch probed;;
+	esac`)
+	d := deployment{Image: "test", Volume: "live", Transaction: "live"}
+	if err := write(override, d.config()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.verifyCommittedProcess(2, ""); err != errDeploymentMismatch {
+		t.Fatal("expected deployment mismatch", err)
+	}
+	if _, err := os.Stat("probed"); !os.IsNotExist(err) {
+		t.Fatal("probed mismatched deployment", err)
 	}
 }

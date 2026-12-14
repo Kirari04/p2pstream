@@ -29,6 +29,10 @@ const releasing = "releasing"
 const verifying = "verifying"
 
 type state struct {
+	// Neither flag is needed once an activation commits. Omit both
+	// from the journal exchanged with the replacement helper.
+	FollowComposeChannel                    bool `json:",omitempty"`
+	RollbackHeld                            bool `json:",omitempty"`
 	StartupFailures                         map[string]uint32
 	ManagedImages                           map[string]managedImage
 	StagedImage                             string
@@ -103,6 +107,11 @@ func load() (*state, error) {
 	if decoder.Decode(new(any)) != io.EOF || s.Schema < 0 || s.Schema > journalSchema {
 		return nil, errors.New("invalid or unsupported updater journal version")
 	}
+	// Older journals did not record policy ownership. Preserve possible
+	// dashboard choices unless the original policy is still pristine.
+	if s.Revision == 1 && s.Active.Transaction == "" {
+		s.FollowComposeChannel = true
+	}
 	// Unversioned journals migrate only after every field was understood.
 	s.Schema = journalSchema
 	if err = validate(s.Policy); err != nil {
@@ -173,10 +182,11 @@ func (s *state) releaseGate() error {
 		os.Remove(reserve)
 		os.Remove(socketDir + "/reserve")
 	}
+	verify := s.CommitPhase != "" || s.RollbackHeld
 	if tx := s.Active.Transaction; tx != "" {
 		// Keep a transaction-specific hold through live verification. Each
 		// new process must prove local readiness before admitting writes.
-		if s.CommitPhase != "" {
+		if verify {
 			if raw, err := os.ReadFile(socketDir + "/hold"); err != nil || string(raw) != tx {
 				if err := write(socketDir+"/hold", []byte(tx)); err != nil {
 					return err
@@ -189,7 +199,7 @@ func (s *state) releaseGate() error {
 			}
 		}
 	}
-	if s.CommitPhase != "" {
+	if verify {
 		return syncDir(socketDir)
 	}
 	return removeHold()
@@ -253,18 +263,34 @@ func (s *state) recover(reason string, start time.Time) error {
 	// removal of a mounted volume, so retry after replacing the candidate.
 	discard := s.Pending.Volume
 	removed := s.disposable(discard) && discardCandidate(discard) == nil
+	// Reinstall the previous transaction's hold before Compose can
+	// start it. The pending journal retains this requirement on replay.
+	if s.RollbackHeld {
+		if err := s.releaseGate(); err != nil {
+			return err
+		}
+	}
 	if err := s.Active.restoreService(); err != nil {
 		return err
 	}
 	if err := s.Active.verifyServer(true); err != nil {
 		return err
 	}
-	if err := s.releaseGate(); err != nil {
-		return err
+	if s.RollbackHeld {
+		s.phase("Rechecking previous server")
+		s.verifyLive()
+		if s.RecoveryRequired {
+			if err := s.releaseGate(); err != nil {
+				return err
+			}
+		}
+		s.RollbackHeld = false
+	} else {
+		if err := s.releaseGate(); err != nil {
+			return err
+		}
+		s.RecoveryRequired = s.Active.healthy(s.Policy.TimeoutSeconds, false) != nil
 	}
-	// The previous deployment is back on its own volume and its gate is
-	// released. A failing health check must not trap startup in a retry loop.
-	s.RecoveryRequired = s.Active.healthy(s.Policy.TimeoutSeconds, false) != nil
 	if s.RecoveryRequired {
 		s.Policy.Enabled = false
 		s.RetryAt = ""
@@ -380,16 +406,25 @@ func (s *state) apply(source, next deployment, automatic bool, start time.Time) 
 	next.Reference = ""
 	// Keep Compose on the known working updater until the server commits.
 	next.UpdaterImage = s.running.Image
-	s.Pending = &next
-
 	if s.emergency {
+		if s.Active.Transaction != "" {
+			// Capture this before activation overwrites the hold. A general
+			// recovery warning alone does not mean the server was held.
+			_, err := os.Stat(socketDir + "/hold")
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			s.RollbackHeld = err == nil
+		}
 		s.Policy.Enabled = false
 	}
+	s.Pending = &next
 	if err := s.save(); err != nil {
 		return err
 	}
 	if time.Since(started) > 30*time.Second {
 		s.Pending = nil
+		s.RollbackHeld = false
 		if err := s.save(); err != nil {
 			return err
 		}
@@ -429,6 +464,8 @@ func (s *state) apply(source, next deployment, automatic bool, start time.Time) 
 		}
 	}
 	s.Pending = nil
+	s.RollbackHeld = false
+	s.FollowComposeChannel = false
 	s.RecoveryRequired = false
 	s.Available = ""
 	s.StagedImage = ""
@@ -494,8 +531,10 @@ func (s *state) finishCommit() error {
 	}
 	s.phase("Checking live server")
 	s.verifyLive()
-	if s.Active.Transaction != "" && !s.RecoveryRequired {
-		if err := removeHold(); err != nil {
+	if s.RecoveryRequired {
+		// Make the closed gate durable even if completing verification
+		// failed between unlink and reinstating the hold.
+		if err := s.releaseGate(); err != nil {
 			return err
 		}
 	}
@@ -593,6 +632,10 @@ func (s *state) activate(source, next deployment) error {
 	if err := next.healthCheckBefore(deadline, true, ""); err != nil {
 		return err
 	}
+	status, instance, err := processReadiness(process.id, deadline)
+	if err != nil || status != "held" {
+		return readinessFailure
+	}
 	expected := source.DatabaseIdentity
 	if source.Volume == s.Active.Volume {
 		expected = s.previousIdentity
@@ -605,7 +648,7 @@ func (s *state) activate(source, next deployment) error {
 		return errIdentityChanged
 	}
 	s.phase("Confirming candidate readiness")
-	return next.confirmCandidate(process, readinessDeadline(s.Policy.TimeoutSeconds))
+	return next.confirmCandidate(process, instance, readinessDeadline(s.Policy.TimeoutSeconds))
 }
 
 func (s *state) run(action, target string) error {

@@ -83,20 +83,17 @@ func (a *App) initUpdateGate(ctx context.Context, dir, transaction string) error
 		// marker and removes it only after live verification finishes.
 		hold, err := os.ReadFile(dir + "/hold")
 		if errors.Is(err, os.ErrNotExist) {
-			if !sawHold {
-				return true, nil
-			}
-			// Verification completed as this process started. Still require
-			// its own database and listeners to be ready before serving.
-		} else {
-			tx, approved, _ := strings.Cut(string(hold), "\n")
-			if err != nil || transaction == "" || tx != transaction {
-				return false, err
-			}
-			sawHold = true
-			if approved != a.updateProcess {
-				return false, nil
-			}
+			// A normal restart after completion sees no hold. A process
+			// that saw one must receive its own grant even across removal.
+			return !sawHold, nil
+		}
+		tx, approved, _ := strings.Cut(string(hold), "\n")
+		if err != nil || transaction == "" || tx != transaction {
+			return false, err
+		}
+		sawHold = true
+		if approved != a.updateProcess {
+			return false, nil
 		}
 		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()

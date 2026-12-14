@@ -149,11 +149,14 @@ func (d deployment) verifyServer(offline bool) error {
 	return err
 }
 
+var errDeploymentMismatch = errors.New("running image, volume or update transaction changed. Check the deployment on the host")
+var errOverrideChanged = errors.New("Compose override changed; check deployment on host")
+
 func (d deployment) verifiedServerID(offline bool, deadline time.Time) (string, error) {
 	raw, err := os.ReadFile(override)
 	// A fresh installation keeps the original channel tag until its first update.
 	if !(os.IsNotExist(err) && isOriginal(d.Volume)) && (err != nil || string(raw) != string(d.config())) {
-		return "", errors.New("Compose override changed; check deployment on host")
+		return "", errOverrideChanged
 	}
 	id, err := serverIDBefore(offline, deadline)
 	if err != nil || id == "" || strings.Contains(id, "\n") {
@@ -168,8 +171,11 @@ func (d deployment) verifiedServerID(offline bool, deadline time.Time) (string, 
 	if d.Transaction != "" {
 		want += " P2PSTREAM_UPDATE_TRANSACTION=" + d.Transaction
 	}
-	if err != nil || actual != want {
-		return "", errors.New("running image, volume or update transaction changed. Check the deployment on the host")
+	if err != nil {
+		return "", err
+	}
+	if actual != want {
+		return "", errDeploymentMismatch
 	}
 	return id, nil
 }
@@ -300,7 +306,7 @@ func bootstrap() error {
 	if d.exactReference() {
 		p.Pin = d.Version
 	}
-	s := state{Active: d, Policy: p, Revision: 1, Status: "Automatic updates off"}
+	s := state{Active: d, Policy: p, FollowComposeChannel: true, Revision: 1, Status: "Automatic updates off"}
 	return s.save()
 }
 

@@ -263,6 +263,35 @@ volumes:
 		t.Fatal("committed a stopped candidate", s.Status)
 	}
 	check()
+	// Repeat with an emergency restore from a deployment whose verification
+	// failed. The rollback must start it held and approve its new process.
+	_, err = compose("stop", "p2pstream")
+	must(err)
+	must(write(socketDir+"/hold", []byte(previous.Transaction)))
+	s.RecoveryRequired, s.emergency = true, true
+	rechecked := false
+	s.progress = func(phase string) {
+		switch phase {
+		case "Confirming candidate readiness":
+			journal, err := load()
+			must(err)
+			if journal.Pending == nil || !journal.RollbackHeld {
+				t.Fatal("lost verification requirement before rollback")
+			}
+			_, err = compose("stop", "p2pstream")
+			must(err)
+		case "Rechecking previous server":
+			must(s.Active.healthy(15, true))
+			rechecked = true
+		}
+	}
+	must(s.apply(s.Backups[0], s.Backups[0], false, time.Now()))
+	s.progress, s.emergency = nil, false
+	if !rechecked || s.Active != previous || s.RecoveryRequired || s.RollbackHeld || s.Pending != nil || s.LastError == "" {
+		t.Fatal("emergency rollback did not revalidate the previous server or report restore failure", s.Status)
+	}
+	must(s.Active.healthy(10, false))
+	check()
 	candidate := d
 	candidate.Volume = "p2pstream-update-" + uuid.NewString()
 	candidate.Transaction = candidate.Volume

@@ -77,7 +77,7 @@ func TestCommitReleaseFailureReplaysWithoutRollback(t *testing.T) {
  "inspect "*) echo 'expected live P2PSTREAM_UPDATE_TRANSACTION=live';;
  "exec server /app/p2pstream server-health --process")
    process=0074b882-c136-4f94-9344-5cb958171906
-   if grep -q "$process" .server-updates/control/hold; then echo ready "$process"; else echo held "$process"; fi;;
+   if [ ! -e .server-updates/control/hold ] || grep -q "$process" .server-updates/control/hold; then echo ready "$process"; else echo held "$process"; fi;;
  *) exit 1;;
  esac`)
 	old := socketDir

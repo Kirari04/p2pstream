@@ -259,28 +259,38 @@ func (s *state) switchUpdater(target deployment) error {
 	return s.awaitUpdater(target, readinessDeadline(s.Policy.TimeoutSeconds))
 }
 
+func (target deployment) updaterProcess(deadline time.Time) (candidateProcess, bool) {
+	id, err := composeTimeout(time.Until(deadline), "ps", "-q", "server-updater")
+	if err != nil || id == "" || strings.Contains(id, "\n") {
+		return candidateProcess{}, false
+	}
+	raw, err := dockerTimeout(time.Until(deadline), "inspect", "-f", "{{if .State.Running}}{{.Config.Image}} {{.State.StartedAt}}{{end}}", id)
+	image, started, _ := strings.Cut(raw, " ")
+	return candidateProcess{id, started}, err == nil && image == target.Image && started != ""
+}
+
 func (s *state) awaitUpdater(target deployment, deadline time.Time) error {
 	var last candidateProcess
 	successes := 0
 	for ; time.Now().Before(deadline); time.Sleep(min(time.Second, time.Until(deadline))) {
-		id, err := composeTimeout(time.Until(deadline), "ps", "-q", "server-updater")
-		if err == nil && id != "" {
-			raw, err := dockerTimeout(time.Until(deadline), "inspect", "-f", "{{if .State.Running}}{{.Config.Image}} {{.State.StartedAt}}{{end}}", id)
-			image, started, _ := strings.Cut(raw, " ")
-			current := candidateProcess{id, started}
-			if err == nil && image == target.Image && started != "" && s.probeUpdater(target.Version, deadline) && time.Now().Before(deadline) {
-				if last != current {
-					successes = 0
-				}
-				last = current
-				successes++
-				if successes == 3 {
-					return nil
-				}
-				continue
-			}
+		before, ok := target.updaterProcess(deadline)
+		if !ok || !s.probeUpdater(target.Version, deadline) {
+			successes = 0
+			continue
 		}
-		successes = 0
+		after, ok := target.updaterProcess(deadline)
+		if !ok || before != after || !time.Now().Before(deadline) {
+			successes = 0
+			continue
+		}
+		if last != after {
+			successes = 0
+		}
+		last = after
+		successes++
+		if successes == 3 {
+			return nil
+		}
 	}
 	return errors.New("updater failed readiness checks")
 }
