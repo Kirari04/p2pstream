@@ -23,7 +23,7 @@ ${CONFIG_DIR}/certs/management/server.crt.pem
 ${CONFIG_DIR}/certs/management/server.key.pem
 ```
 
-The generated CA and server certificate are valid for 10 years. The server certificate is regenerated if the hostname set no longer matches.
+Generated certificates have a 3,650-day lifetime. Auto mode checks that the server certificate covers every required hostname. Removing a name alone does not force regeneration.
 
 ## Validation Rules
 
@@ -35,7 +35,7 @@ The generated CA and server certificate are valid for 10 years. The server certi
 
 ## Runtime Effects
 
-Auto mode certificate names include the detected advertise host, `localhost`, `server`, `127.0.0.1`, `::1`, and entries from `MANAGEMENT_TLS_EXTRA_HOSTS`. Generated certificate subjects use neutral management labels and do not include the product name. Set `MANAGEMENT_ADVERTISE_HOST` or `MANAGEMENT_TLS_EXTRA_HOSTS` for any additional name agents actually use.
+Auto mode certificate names include the detected advertise host, `localhost`, `server`, `127.0.0.1`, `::1`, and entries from `MANAGEMENT_TLS_EXTRA_HOSTS`. Generated certificate subjects use neutral management labels and do not include the product name. The hostname in `MANAGEMENT_PUBLIC_URL` takes precedence over `MANAGEMENT_ADVERTISE_HOST`. If both are unset, the server detects a local address. Put additional names agents use in `MANAGEMENT_TLS_EXTRA_HOSTS`.
 
 Agents verify management TLS. Pass either:
 
@@ -48,6 +48,8 @@ or:
 ```text
 MANAGEMENT_CA_PEM_BASE64=...
 ```
+
+New agent setup commands set `AGENT_PIN_MANAGEMENT_CA=true` to trust only the supplied or managed CA bundle when one is present. Older agents configured without this option also trust system roots.
 
 For agent mTLS, set `MANAGEMENT_TLS_CLIENT_CA_FILE` on the server and configure agents with:
 
@@ -73,7 +75,9 @@ deployment guide.
 
 ## Certificate Rotation
 
-Open **Settings → Management TLS** to regenerate the auto certificate or stage a custom server certificate, private key, and CA bundle. The management UI, API, agent stats endpoint, and agent tunnel continue to share this one certificate.
+Select **Local**, open **System → Management TLS**, and choose **Rotate certificate** to regenerate the auto certificate or stage a custom server certificate, private key, and CA bundle. Use **Continue rotation** to resume a rollout. The management UI, API, agent stats endpoint, and agent tunnel continue to share this one certificate.
+
+Once activated, a rotation persists across restarts and takes precedence over the original certificate and key files.
 
 A CA change uses a two-step trust rollout:
 
@@ -86,7 +90,7 @@ Cancelling a staged CA change or rolling an activated certificate back does not 
 
 The server retains the desired active trust digest after a rotation returns to idle. This keeps offline and disabled agents auditable instead of treating the whole fleet as implicitly ready. A disabled stale agent remains excluded from rollout gates, but must be repaired or reinstalled before it is enabled if it cannot reconnect with the active certificate.
 
-Generated Linux, Docker Compose, and direct CLI setup forms configure a writable `MANAGEMENT_TRUST_FILE` used for durable updates; Docker uses a named state volume. If an agent cannot reconnect after a forced change, use the repair command shown on the rotation page. An old or damaged agent should instead run its full install command again. The agent identity and token remain the recovery authority; private server keys are never sent to agents.
+Generated Linux, Docker Compose, and direct CLI setup forms configure a writable `MANAGEMENT_TRUST_FILE` used for durable updates; Docker uses a named state volume. If an agent cannot reconnect after a forced change, use the repair command in **Recovery** on **System → Management TLS**. An old or damaged agent should instead run its full install command again. The agent identity and token remain the recovery authority; private server keys are never sent to agents.
 
 Replacing only the server leaf certificate under the same CA does not require an agent trust-anchor change and can activate without waiting for fleet trust acknowledgements.
 

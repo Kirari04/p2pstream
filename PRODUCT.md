@@ -10,7 +10,7 @@ p2pstream serves self-hosters and operators who publish services, inspect live t
 
 ## Product Purpose
 
-The product provides one trustworthy place to operate listeners, routes, targets, agents, traffic policy, TLS, environments, and access credentials. The interface succeeds when an operator can understand health immediately, move from a warning to the responsible configuration, and make a safe change without the browser view disagreeing with server state.
+The product provides one trustworthy place to operate listeners, Sites, routes, targets, agents, traffic policy, TLS, environments, and access credentials. The interface succeeds when an operator can understand health immediately, move from a warning to the responsible configuration, and make a safe change without the browser view disagreeing with server state.
 
 ## Brand Personality
 
@@ -26,7 +26,7 @@ Calm, exact, capable. The product should feel like a well-made piece of infrastr
 ## Design Principles
 
 - Lead with operational truth: health, problems, and the next useful action come before configuration totals.
-- Make the system model legible: navigation and labels follow the listener → policy → route → target/agent flow.
+- Make the system model legible: navigation and labels follow the listener → Site → route → target/agent flow.
 - Teach in context: empty states and descriptions help new operators while dense tables and direct links preserve expert speed.
 - Confirm server state: mutations reload authoritative data and never leave optimistic configuration presented as fact.
 - Reduce surprise: standard controls, consistent states, and clear consequences are more valuable than decorative novelty.

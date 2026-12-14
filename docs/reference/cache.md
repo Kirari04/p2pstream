@@ -2,7 +2,7 @@
 
 Cache rules are global public proxy policy rules for public static assets.
 
-In the management UI, choose **Traffic policy -> Cache**. The Cache tab keeps cache rules in a filterable table and places global **Cache storage & operations** in a separate section below it. The rule table summarizes match and key behavior, TTL and storage, priority and state, and actions; it is not combined with traffic shapers.
+In the management UI, choose **Traffic Policy → Cache**. The Cache tab keeps cache rules in a filterable table and places global **Cache storage & operations** in a separate section below it. The rule table summarizes match and key behavior, TTL and storage, priority and state, and actions; it is not combined with traffic shapers.
 
 ## Exact Fields And Defaults
 
@@ -78,20 +78,19 @@ Route data, target data, target health, and load-balancer state are not availabl
 
 ## Runtime Effects
 
-Request order:
+The proxy processes requests in this order. A response at any step ends processing.
 
-1. ACME HTTP challenge bypass
-2. Reserved WAF endpoints
-3. Route-only path security match
-4. WAF evaluation
-5. Rate limits
+1. Request admission, global path checks, and ACME HTTP challenge handling
+2. Site authority and HTTPS SNI checks, then reserved WAF endpoints
+3. Early site and route match for path security and access policy
+4. WAF evaluation and rate limits
+5. [Access control](../reference/access-control) for protected routes
 6. Traffic shaper selection
-7. Route/target resolution
-8. Cache rule evaluation and lookup
-9. Cache hit response, or upstream forwarding and cache store
-10. Final response
+7. Route resolution and redirect handling or forward target selection
+8. Response capacity check, then cache lookup for eligible proxy requests
+9. Cached or static response, or origin forwarding with optional agent retries
 
-Cache hits still consume rate-limit buckets and still use traffic shaping. Redirect routes and static targets are not cached. `HEAD` requests can be served from a cached `GET` object, but `HEAD` does not create a new cache object.
+Routes with an access policy always bypass shared cache. Cache hits still consume rate-limit buckets and still use traffic shaping. Redirect routes and static targets are not cached. `HEAD` requests can be served from a cached `GET` object, but `HEAD` does not create a new cache object.
 
 Cache statuses in traces and events:
 

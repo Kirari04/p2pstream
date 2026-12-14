@@ -37,9 +37,10 @@ Use this page after the quickstart when you need to change ports, understand wha
    MANAGEMENT_PUBLIC_URL=https://proxy.example.com:9443
    ```
 
-   Management publishing defaults to all available host interfaces to support remote
-   agents. To accept management connections only through a local reverse proxy or
-   SSH tunnel, set `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1`. Ensure agents
+   Both quickstart paths set `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1`.
+   Keep that value for a local reverse proxy or SSH tunnel. For direct remote access
+   after first login, set a reachable host interface address. Removing the setting
+   publishes management on all host interfaces. Ensure agents
    can still reach management HTTPS through that proxy or tunnel. Keep
    the default `MANAGEMENT_BIND_ADDRESS=0.0.0.0` **inside** the container so Docker
    forwarding works. Existing explicit overrides remain supported: a container
@@ -66,7 +67,7 @@ docker compose ps
 
 Keep `P2PSTREAM_IMAGE` unchanged when applying settings only. To disable the browser UI, set `MANAGEMENT_UI_DISABLED=true` in `.env` and run `docker compose up -d`. The management API and agent tunnels remain available.
 
-Update a channel with `docker compose pull p2pstream` followed by `docker compose up -d p2pstream`. For a pinned tag or digest, first change `P2PSTREAM_IMAGE`. Keep a backup of application data and deployment inputs; see [Upgrades](../operations/upgrades).
+Before upgrading, [back up the active volume and deployment inputs](../operations/backup-restore). Before the first managed update, you can refresh both services with `docker compose pull` followed by `docker compose up -d`. For a pinned tag or digest, first change `P2PSTREAM_IMAGE`. After the updater creates `compose.override.yaml`, keep that file in place and use [System → Server updates](../operations/server-updates) to change versions.
 
 ## Runtime Effects
 
@@ -86,7 +87,7 @@ with `no-new-privileges`. Store persistent files under `/data`; custom cache,
 certificate or other output paths need an explicit writable mount.
 
 :::warning New listeners must be published explicitly
-Docker only exposes ports listed under `ports`. Apply port changes with `docker compose up -d`. If you create an additional listener on container port `8088` under **Proxy -> Listeners**, it will bind inside the container but remain unreachable until you add it to the Compose port list and restart:
+Docker only exposes ports listed under `ports`. Apply port changes with `docker compose up -d`. If you create an additional listener on container port `8088` under **Proxy → Public Listeners**, it will bind inside the container but remain unreachable until you add it to the Compose port list and restart:
 
 ```yaml
 ports:
@@ -106,11 +107,11 @@ docker compose ps
 docker compose logs -f p2pstream
 ```
 
-Then open `MANAGEMENT_PUBLIC_URL` in a browser. The **Overview** page should show proxy state, listeners, routes, targets, TLS counts, and recent traffic once requests arrive.
+With loopback publishing, open `https://localhost:8081` on the server or through SSH forwarding, adjusting the port as needed. Once remote access is configured, open `MANAGEMENT_PUBLIC_URL`. The **Overview** page should show proxy state, listeners, routes, targets, TLS counts, and recent traffic once requests arrive.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/proxy_listeners.png" alt="p2pstream Proxy Listeners page showing a searchable table of seeded HTTP and HTTPS public listeners">
-  <figcaption>The Proxy Listeners page shows each listener's bind address, protocol, routes, and state. If you add another listener, publish that container port in Compose before expecting external traffic.</figcaption>
+  <img src="../assets/new/proxy_listeners.png" alt="Proxy listener list with bind addresses, assigned Sites, configuration and runtime states, and row actions">
+  <figcaption>The Public Listeners page shows each listener's bind address, protocol, routes, and state. If you add another listener, publish that container port in Compose before expecting external traffic.</figcaption>
 </figure>
 
 ## Troubleshooting
@@ -120,10 +121,11 @@ Then open `MANAGEMENT_PUBLIC_URL` in a browser. The **Overview** page should sho
 | Browser opens the wrong host or port | `MANAGEMENT_PUBLIC_URL` must match the external URL. |
 | Agent cannot connect | Agent must reach management HTTPS/TLS and `/agent/tunnel`, not a public listener URL. |
 | Extra listener is unreachable | Add a Compose port mapping for that listener port. |
-| Forgot the admin password | Run `docker compose exec p2pstream p2pstream users reset-password admin`. |
+| Forgot the admin password | Follow [password recovery](./first-login#troubleshooting). Resetting a password revokes all management API tokens. |
 
 ## Next Steps
 
+- [Server updates](../operations/server-updates)
 - [Manual server upgrades](../operations/upgrades)
 - [Backup and restore](../operations/backup-restore)
 - [Docker reference](../reference/docker)

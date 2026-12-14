@@ -33,6 +33,7 @@ Forward routes require at least one enabled target.
 | `target_type` | `proxy` or `static`. |
 | `url` | Required for proxy targets. Must be an HTTP or HTTPS origin. |
 | `transport` | `direct` or `agent` for proxy targets. |
+| `destination_policy` | Direct proxy targets default to unrestricted. Choose public addresses only or allow 1–256 specific IP addresses or CIDR ranges. The policy also applies to health checks. |
 | `agent_selector.match_labels` | Required for agent targets. All labels must match the same enabled agent. |
 | `priority_group` | Lowest available group is selected; higher groups are failover. |
 | `weight` | `1` to `1000000`; defaults to `100`. |
@@ -49,7 +50,7 @@ Forward routes require at least one enabled target.
 
 Static targets use `static_status_code`, `static_response_headers`, and either inline body text or a generic response template.
 
-Agent labels are configured in the **Edit agent** drawer. Labels under `p2pstream.io/` are system-owned. Use `p2pstream.io/agent-id=<agent public ID>` for exact-agent targeting. Empty selector values match only agents with the same empty label value.
+Agent labels are configured in the **Edit agent** drawer. Labels under `p2pstream.io/` are system-owned. Use `p2pstream.io/agent-id=<agent public ID>` for exact-agent targeting. Empty selector values match only agents with the same empty label value. Each agent must also allow the origin in its [local destination policy](../concepts/agents).
 
 Sensitive header values and basic-auth passwords remain write-only. An ordinary saved edit preserves their saved state. Cloning cannot copy masked values: the clone retains enabled basic authentication but blocks saving until its password is re-entered, and each masked sensitive header needs a new value. A cloned route also starts with its default-route flag cleared so it cannot silently replace the site's current default.
 
@@ -94,7 +95,7 @@ An assigned access policy applies to forward, static, and redirect routes. Prote
 
 At request time, disabled targets, unhealthy targets, invalid target configurations, and unavailable agent selector matches are skipped. p2pstream selects from the lowest available priority group. If no target is usable, the response is `503`.
 
-When health checks are enabled, connection and timeout failures mark the selected target or target-agent path temporarily unhealthy for later requests. The original request is not replayed to another target.
+When health checks are enabled, connection and timeout failures mark the selected target or target-agent path temporarily unhealthy for later requests. The original request stays on the selected target. An opt-in [retry rule](../concepts/request-retries) can try another eligible agent for that same target.
 
 After a route and target are selected, cache rules may serve eligible proxy `GET` or `HEAD` requests. Redirect routes and static targets are not cached.
 

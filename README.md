@@ -8,7 +8,7 @@ p2pstream is a self-hosted public reverse proxy with a web management UI. It rou
 
 ## Features
 
-- **Remote agents** reach private networks through outbound tunnels, with no open ports.
+- **Remote agents** reach private networks through outbound tunnels without opening inbound ports on agent hosts.
 - **Agent pools** balance a route across agents, with optional retries through another agent.
 - **Built-in TLS** issues and renews certificates from the UI, wildcards included.
 - **Rate limits** with four algorithms and custom keys per rule.
@@ -21,13 +21,15 @@ p2pstream is a self-hosted public reverse proxy with a web management UI. It rou
 
 ## Quick Start
 
-You need Linux amd64/arm64 with Docker Engine, the Compose plugin, and curl.
+You need Linux amd64/arm64, a local Docker Engine accessible over a Unix socket, the Compose plugin, and curl.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Kirari04/p2pstream/main/scripts/setup-server.sh | sh
 ```
 
-The script creates `compose.yaml` and `.env` in `./p2pstream`, starts the server, and prints the local management URL. Management listens on loopback at first: open `https://localhost:8081` on the server or through SSH port forwarding, and create the first admin user within 5 minutes of server start. Use your configured `MANAGEMENT_SETUP_TOKEN` or run `docker compose exec p2pstream cat /data/setup-token` from the Compose directory and paste the generated token into the setup form. Restarting before setup replaces a generated token.
+The script creates `compose.yaml` and `.env` in `./p2pstream`, starts the server, and prints the local management URL. The script asks ipify for the public IPv4 address to use in agent links. Supply [a hostname](https://kirari04.github.io/p2pstream/getting-started/quickstart#optional-one-command-setup) to skip the lookup.
+
+Docker initially publishes management on loopback. To get started, open `https://localhost:8081` on the server or through SSH port forwarding, and create the first admin user within 5 minutes of server start. Run `docker compose exec p2pstream cat /data/setup-token` from the Compose directory and paste the generated token into the setup form. Restarting before setup replaces the generated token. Manual deployments can provide `MANAGEMENT_SETUP_TOKEN` instead.
 
 **Backups and upgrades.** Stop the server and back up the database before upgrading. The first start encrypts stored outbound credentials and WAF secrets. Back up `p2pstream.db.key` separately and restrict access to it. A custom SQLite path uses the same filename with `.key` appended. Restoring an encrypted database requires its matching key. Keep pre-upgrade backups private and restore a pre-upgrade backup for rollback. Password recovery revokes all management API tokens on the instance.
 

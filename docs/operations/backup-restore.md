@@ -2,6 +2,8 @@
 
 Back up the full `CONFIG_DIR` and the matching deployment. The standard Compose server starts on `p2pstream-data`. A managed update switches to a new volume. **Always use the volume mounted at `/data` on the active server.** Local recovery points depend on the same host and Docker storage.
 
+For managed agent updates, restore the database, `agent-update-management-authority.json` and the matching catalog state together. Stable uses `agent-update-catalog-state.json` and staging uses `agent-update-catalog-state-staging.json`. Back up any external `AGENT_UPDATE_AUTHORITY_KEY_FILE` separately.
+
 ## Back up a Compose server
 
 For an older release without `server-check-data --with-tls` or an existing stopped-volume archive, follow [Manual backup and restore](#manual-backup-and-restore) before upgrading.
@@ -50,7 +52,7 @@ If verification fails, the utility removes the unchanged files and claimed volum
 
 ## Manual backup and restore
 
-Use this procedure for older Compose installations without the managed updater. Keep the original host offline during recovery. Use the same Compose project name, file order, environment and volume mapping throughout.
+Use this procedure for older Compose installations without the managed updater. Keep the original host offline during recovery. Run Compose from the deployment directory with the same project name, ordered `-f` files, `--env-file` options and volume mapping throughout.
 
 1. Before upgrading, save `compose.yaml`, all overrides, `.env` and any other deployment inputs in a private backup directory. Identify the running server, its active data mount and its exact image.
 
@@ -62,18 +64,22 @@ Use this procedure for older Compose installations without the managed updater. 
 
    Record the matching repository digest. If unavailable, tag the running image ID with a unique local tag and retain it with `docker image save`. A floating tag can change before restore.
 
-2. Stop other writers and stop the project. Archive the entire mounted directory, including SQLite sidecars, the database key if present and all certificates. Use a new archive path outside the deployment.
+2. Stop other writers. The following commands stop the server, archive the entire mounted directory and restart the server on exit. Use a new archive path outside the deployment.
 
    ```bash
-   umask 077
-   docker compose stop
-   docker run --rm --network none --volumes-from "$server":ro alpine:3.24.4 tar -C /data -czf - . > /backups/p2pstream-data.tar.gz
-   tar -tzf /backups/p2pstream-data.tar.gz
+   (
+     set -euC
+     umask 077
+     docker compose stop p2pstream
+     trap 'docker compose start p2pstream' EXIT
+     docker run --rm --network none --volumes-from "$server":ro alpine:3.24.4 tar -C /data -czf - . > /backups/p2pstream-data.tar.gz
+     tar -tzf /backups/p2pstream-data.tar.gz
+   )
    ```
 
-   Check for `p2pstream.db` and `certs/` at the archive root. Keep an encrypted off-host copy. To resume the original installation, run `docker compose start`.
+   Check for errors and confirm the server restarted. Verify that the archive contains `p2pstream.db`, any SQLite sidecars, the database key if present and `certs/` at its root. Keep an encrypted off-host copy.
 
-3. To restore this or an earlier full-volume archive, use a clean host with no existing project or data volume. Restore the saved Compose inputs. Pull the saved digest or use `docker image load` for the local tag. Set the server image to that exact reference and verify it with `docker compose config --images`.
+3. To restore this or an earlier full-volume archive, use a clean host with no existing project or data volume. Verify the archive with `tar -tzf /backups/p2pstream-data.tar.gz` and restore the saved Compose inputs. Pull the saved digest or use `docker image load` for the local tag. Set the server image to that exact reference and verify it with `docker compose config --images`.
 
 4. Create the stopped container and extract the trusted archive into its newly created data volume. Confirm the mount matches the saved mapping before extraction.
 
@@ -97,7 +103,7 @@ For custom Compose deployments, also preserve the actual volume mapping, image d
 After restore:
 
 1. Open management and confirm **Overview** loads.
-2. Under **Proxy → Listeners**, confirm the expected public listeners are running.
+2. Under **Proxy → Public Listeners**, confirm the expected public listeners are running.
 3. Under **TLS**, confirm certificate mappings are ready.
 4. Under **Agents → Fleet**, confirm enabled agents reconnect.
 5. Send a test request through each important public hostname.

@@ -2,7 +2,7 @@
 
 WAF rules are global public proxy rules evaluated before rate limits, traffic shapers, route resolution, and target forwarding.
 
-In the management UI, choose **Traffic Policy -> WAF**. The WAF tab opens on **Rules**, a dense table with a text and enabled-state filter. Its other pages are **Captcha Providers**, **GeoIP** for the country database, and **Trusted Proxies** for proxy and CDN trust. A rule whose captcha provider or GeoIP database needs attention links to the page that fixes it.
+In the management UI, choose **Traffic Policy → WAF**. The WAF tab opens on **Rules**, a dense table with a text and enabled-state filter. Its other pages are **Captcha Providers**, **GeoIP** for the country database, and **Trusted Proxies** for proxy and CDN trust. A rule whose captcha provider or GeoIP database needs attention links to the page that fixes it.
 
 ## Exact Fields And Defaults
 
@@ -64,7 +64,7 @@ Automatic activation defaults:
 
 ## Validation Rules
 
-Choose **Add Captcha Provider** under **Traffic Policy -> WAF -> Captcha Providers** to configure Cloudflare Turnstile, hCaptcha, or Google reCAPTCHA v2 checkbox. Provider secret keys are required, stored server-side, and represented only as saved/not-saved state after creation; they are not sent back to the UI. Captcha rules require an enabled provider.
+Choose **Add Captcha Provider** under **Traffic Policy → WAF → Captcha Providers** to configure Cloudflare Turnstile, hCaptcha, or Google reCAPTCHA v2 checkbox. Provider secret keys are required, stored server-side, and represented only as saved/not-saved state after creation; they are not sent back to the UI. Captcha rules require an enabled provider.
 
 <figure class="doc-screenshot">
   <img src="../assets/new/waf_captcha_provider_modal.png" alt="p2pstream captcha provider drawer showing provider type, site key, secret key saved state, and enabled state">
@@ -72,8 +72,8 @@ Choose **Add Captcha Provider** under **Traffic Policy -> WAF -> Captcha Provide
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="p2pstream Traffic Policy WAF tab showing a filterable WAF rule table, captcha providers, and Visitor identity and GeoIP settings">
-  <figcaption>The WAF tab lists rules and captcha providers in separate tables.</figcaption>
+  <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="WAF rules with separate navigation for Captcha Providers, GeoIP, and Trusted Proxies">
+  <figcaption>Use Rules for request decisions and Captcha Providers for reusable credentials.</figcaption>
 </figure>
 
 Block response template mode requires a selected `generic_body` response template.
@@ -109,7 +109,7 @@ Automatic trigger thresholds accept `0` to disable individual signals. CPU perce
 
 ## Country Restrictions
 
-Country restrictions use an automatically refreshed local MaxMind GeoLite2 Country database. They are disabled until an administrator supplies a MaxMind account ID and license key and enables GeoIP under **Traffic Policy -> WAF -> GeoIP**. Database credentials are stored server-side and the license key is never returned by the management API.
+Country restrictions use an automatically refreshed local MaxMind GeoLite2 Country database. They are disabled until an administrator supplies a MaxMind account ID and license key and enables GeoIP under **Traffic Policy → WAF → GeoIP**. Database credentials are stored server-side and the license key is never returned by the management API.
 
 ### Set Up GeoLite2 Country
 

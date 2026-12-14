@@ -4,7 +4,12 @@ A Site is the public routing boundary for a set of hostnames and routes. A Site 
 
 Configure sites under **Proxy → Sites**. Create or open a site, configure its hostnames and listeners, and add routes inside the site workspace. New sites are saved as drafts and do not affect traffic until they are published.
 
-**Add site** is in the Proxy page header while the Sites tab is open. Above the site list, the filter box matches site names, hostnames (in ASCII or Unicode form) and assigned listener names. You can also narrow the list by state (published, draft, disabled), by readiness (needs attention or ready) and, when there is more than one listener, by listener. Filters only change what the list shows; they don't change any site.
+Select **Add site** above the Sites list. Search by site name or ID, hostname (Unicode or ASCII), canonical hostname, or assigned listener name. The **All**, **Needs attention**, **Drafts**, and **Published** filters only change which sites are shown.
+
+<figure class="doc-screenshot">
+  <img src="../assets/new/proxy_edit_route_modal.png" alt="Site workspace with a served hostname and an HTTP listener assignment">
+  <figcaption>Open a site to manage the hostnames and listeners shared by its routes.</figcaption>
+</figure>
 
 ## Lifecycle
 
@@ -74,7 +79,7 @@ during coexistence.
 
 ## Routes in a Site
 
-Routes are created and edited inside their owning site. The site workspace lists each route's path, action or target summary, priority, default state, and enabled state. Saving or canceling a route editor returns to the same site workspace.
+Routes are created and edited inside their owning site. The site workspace lists each route's path, action or target summary, priority, default state, and enabled state. Saving or canceling a route editor returns to the same site workspace. Routes use the site’s saved bindings. Saving a route leaves pending hostname or listener edits in the workspace until you choose **Save site settings**.
 
 All assigned listeners use the same route list. The actual incoming listener remains available to listener policies, authentication, cache isolation, observability, and redirect behavior.
 

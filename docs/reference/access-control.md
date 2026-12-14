@@ -2,7 +2,7 @@
 
 p2pstream can protect a public route with a reusable access policy. Choose **Local users** for a self-contained setup, or **Forward auth** to delegate identity to an existing service. Both provider types feed the same optional group policy and trusted identity-header boundary.
 
-Manage providers and policies under **Traffic policy -> Access**, then open the owning site under **Proxy -> Sites** and assign **Access policy** in its route editor.
+Manage providers and policies under **Traffic Policy → Access**, then open the owning site under **Proxy → Sites** and assign **Access policy** in its route editor.
 
 ## Built-In Local Users
 
@@ -22,7 +22,7 @@ The provider's **Browser boundary** limits which routed hosts may authenticate. 
 
 **Login protection** applies to both the form and HTTP Basic. The default policy permits 5 failures for one username and client address and 25 failures across all usernames from one client during a 15-minute window, then blocks the affected bucket for 5 minutes. Limits, window, and block duration are configurable per provider but cannot be disabled. Concurrent password checks consume the same bounded attempt budget, unknown users perform dummy bcrypt work, and blocked requests return `429 Too Many Requests` with `Retry-After`.
 
-Each local provider selects a **Sign-in page** from **Configure -> Templates**. The seeded `local-access-login-default` works immediately, while additional local sign-in templates can customize the full HTML and CSS, the form, and all authentication-error states. Required action, CSRF, username, and password placeholders keep the customized form wired to the server. Dynamic values are HTML-escaped, scripts are blocked, and the form is restricted to same-origin submission. See [Response templates](./response-templates) for every available placeholder.
+Each local provider selects a **Sign-in page** from **Configure → Templates**. The seeded `local-access-login-default` works immediately, while additional local sign-in templates can customize the full HTML and CSS, the form, and all authentication-error states. Required action, CSRF, username, and password placeholders keep the customized form wired to the server. Dynamic values are HTML-escaped, scripts are blocked, and the form is restricted to same-origin submission. See [Response templates](./response-templates) for every available placeholder.
 
 The form posts back to the protected URL using the reserved `__p2pstream_access_login=1` query parameter, then redirects to the same path with that parameter removed. To log out, submit a same-origin `POST` form to the protected URL with `__p2pstream_access_logout=1`; p2pstream revokes the current session and redirects with that parameter removed. Logout requests using another method or without a trusted same-origin `Origin` or `Referer` are rejected without changing the session or browser cookies. Do not use these reserved query names for application behavior on a locally protected route.
 
@@ -64,7 +64,7 @@ It generates trusted request context in:
 - `X-Original-Url`
 - `X-Auth-Request-Redirect`
 
-The client cannot supply these forwarding values. Resolved client IP uses the listener's trusted-proxy configuration when present; otherwise it uses the direct peer.
+p2pstream strips management session, WAF, and configured local-access session and CSRF cookies before the forward-auth check. It generates forwarding headers itself. With no trusted proxy, the client IP is the direct peer. Configure trusted sources under **Traffic Policy → WAF → Trusted Proxies**. If the trusted source supplies no usable visitor address, p2pstream omits `X-Forwarded-For` and `X-Real-Ip`.
 
 ## Forward-Auth Response Contract
 
@@ -76,7 +76,7 @@ The client cannot supply these forwarding values. Resolved client IP uses the li
 | Other `4xx` | The denial is returned to the browser. |
 | `5xx`, timeout, invalid response, or unavailable configuration | Access fails closed with `503`. |
 
-Forward-auth response bodies and headers are size-limited. Redirects are not followed by p2pstream.
+Forward-auth response headers and non-success bodies each have a 64 KiB limit. Redirects go back to the browser.
 
 ## Forward-Auth Provider Fields
 

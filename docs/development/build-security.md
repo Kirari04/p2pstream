@@ -59,8 +59,9 @@ they do **not** enforce these attestations. Verification is an operator check.
 ## Disposable Docker smoke tests
 
 Run `make docker-smoke` (or `scripts/run-docker-smoke.sh`) from a source checkout.
-The runner generates independent cryptographically random setup, agent and
-admin credentials once per run and shares them with the appropriate containers.
+The runner generates fresh agent and administrator credentials for each run.
+The server writes the initial setup token to `/data/setup-token` on the
+disposable volume. The smoke client reads that file during setup.
 There are no credential defaults. Direct Compose invocation fails without the
 required runner variables. Both Make and Compose bypass the application's
 `.env` for these smoke targets.

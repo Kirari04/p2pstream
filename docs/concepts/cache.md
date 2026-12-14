@@ -26,7 +26,7 @@ Requests are never cached when they include:
 - WebSocket or other upgrade headers,
 - methods other than `GET` or `HEAD`.
 
-Requests with `Cookie` always bypass shared cache.
+Protected routes and requests with `Cookie` always bypass shared cache. Only eligible `GET` responses populate the cache. A `HEAD` request can reuse an existing entry.
 
 Responses are never cached when they include `Set-Cookie`, `Cache-Control: no-store`, `private`, or `no-cache`, `Vary: *`, `Vary: Cookie`, `Vary: Authorization`, a disallowed status code, or a body larger than the rule maximum object size.
 
@@ -34,7 +34,7 @@ The default configured Vary header is `Accept-Encoding`. Fixed TTL uses the rule
 
 Cached bodies are stored under `PUBLIC_CACHE_DIR` when set, otherwise `${CONFIG_DIR}/cache/public`. Metadata is stored in SQLite.
 
-Manage both parts under **Traffic policy → Cache**. The filterable rules table determines eligibility and cache keys. The separate **Cache storage & operations** section controls shared storage budgets and cleanup, and contains the destructive purge action. Unsaved storage changes are kept distinct from the last server response so operators can review them before saving.
+Manage both parts under **Traffic Policy → Cache**. The filterable rules table determines eligibility and cache keys. The separate **Cache storage & operations** section controls shared storage budgets and cleanup, and contains the destructive purge action. Unsaved storage changes are kept distinct from the last server response so operators can review them before saving.
 
 <figure class="doc-screenshot">
   <img src="../assets/new/cache_settings_section.png" alt="p2pstream Traffic policy Cache tab showing a filterable cache-rules table and separate Cache storage and operations settings">
@@ -43,12 +43,12 @@ Manage both parts under **Traffic policy → Cache**. The filterable rules table
 
 <figure class="doc-screenshot">
   <img src="../assets/new/edit_cache_modal.png" alt="p2pstream cache rule drawer showing match builder, route and target filters, TTL, query handling, vary headers, status codes, and object limits">
-  <figcaption>The cache rule drawer exposes both request matching and cache-safety controls, including route/target filters, TTL mode, query-key behavior, vary headers, cookie handling, and object limits.</figcaption>
+  <figcaption>The cache rule drawer exposes both request matching and cache-safety controls, including route/target filters, TTL mode, query-key behavior, vary headers, and object limits.</figcaption>
 </figure>
 
 ## Common Mistakes
 
-- Enabling cookie-tolerant caching on dynamic pages instead of precise asset paths like `/_nuxt/`.
+- Expecting an asset request with a session cookie to use shared cache, even on a static path like `/_nuxt/`.
 - Expecting `Authorization` requests to use the cache.
 - Trying to cache static targets or redirect routes.
 - Treating `Vary: Accept-Encoding` as a problem; it is the normal compressed-asset variant key.

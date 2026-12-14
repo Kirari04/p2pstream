@@ -1,6 +1,6 @@
 # Trace Live Traffic
 
-Use **Monitor -> Traffic** to see how a live request moves through listeners, WAF, rate limits, shapers, routes, targets, cache, agents, origin connections, and responses.
+Use **Monitor → Traffic** to see how a live request moves through listeners, WAF, rate limits, shapers, routes, targets, cache, agents, origin connections, and responses.
 
 ## Use This When
 
@@ -14,7 +14,7 @@ Use tracing while diagnosing why a request did not match a route, hit a target, 
 
 ## Steps
 
-1. Open **Monitor -> Traffic**.
+1. Open **Monitor → Traffic**.
 2. Enable **Tracing**.
 3. Select a level:
 
@@ -25,8 +25,8 @@ Use tracing while diagnosing why a request did not match a route, hit a target, 
    | Headers | Inspect selected request/response headers. |
    | Debug | Temporary deep troubleshooting. |
 
-   :::warning Headers and Debug log sensitive data
-   **Headers** and **Debug** levels capture request and response headers, which can include `Authorization` tokens, session cookies, and API keys. Use them only while actively diagnosing an issue and reset to **Basic** or **Detailed** when done.
+   :::warning Handle trace metadata carefully
+   Trace capture redacts query values and header values outside an allowlist, including `Authorization`, `Cookie`, and `Set-Cookie`. Hostnames, user agents, and debug attributes can still reveal operational details. Turn tracing off after diagnosis.
    :::
 
 4. From another shell, reproduce the request:
@@ -47,12 +47,12 @@ The **Diagram detail** switch in the diagram toolbar picks how routing is drawn.
 Live request tokens animate in both views.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic flow page with Detailed tracing enabled and request paths rendered across policy, routing, agents, and upstreams">
+  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="Live Traffic Flow with trace controls, request paths through the proxy, and recent traces">
   <figcaption>With Tracing enabled, Monitor's Traffic flow view renders sampled requests across policy, routing, target selection, cache decisions, agents, upstreams, and responses.</figcaption>
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/traffic_trace_request_details.png" alt="p2pstream Trace details drawer showing request outcome, resolved flow, retained lifecycle, and policy decisions">
+  <img src="../assets/new/traffic_trace_request_details.png" alt="Trace details for a request handled through a remote agent, including its outcome, timing, route, and target">
   <figcaption>Select a recent trace to inspect the request outcome, exact listener, route and target choices, retained lifecycle, policy decisions, and progressively disclosed request or capture details.</figcaption>
 </figure>
 

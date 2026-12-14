@@ -1,10 +1,10 @@
 # Configuration Reference
 
-p2pstream loads `.env` when present, then environment variables, and derives defaults for SQLite, certificate, cache, GeoIP, and management URL settings.
+The server loads `.env` from its working directory. Existing process environment variables take precedence. With [Docker Compose](../getting-started/docker-compose), `.env` supplies values for Compose interpolation. Only variables passed through the service configuration reach the server. For example, to disable managed agent updates, add `AGENT_UPDATES_ENABLED: "${AGENT_UPDATES_ENABLED:-true}"` under the service’s `environment` and set `AGENT_UPDATES_ENABLED=false` in `.env`.
 
 ## Exact Fields And Defaults
 
-Public proxy listener ports are stored in SQLite and managed through **Proxy -> Listeners** in the management UI or through the management API. A new database seeds HTTP `80` and HTTPS `443`. Docker host port publishing is controlled separately by Compose variables such as `P2PSTREAM_HTTP_PORT`.
+Public proxy listener ports are stored in SQLite and managed through **Proxy → Public Listeners** in the management UI or through the management API. A new database seeds HTTP `80` and HTTPS `443`. Docker host port publishing is controlled separately by Compose variables such as `P2PSTREAM_HTTP_PORT`.
 
 ### Server Variables
 
@@ -26,12 +26,12 @@ Set these on the server process via `.env` or environment. They control manageme
 | `MANAGEMENT_TLS_KEY_FILE`        | empty                        | Management server private key for `provided` mode.                                           |
 | `MANAGEMENT_TLS_CLIENT_CA_FILE`  | empty                        | Optional CA used to verify agent client certificates.                                        |
 | `MANAGEMENT_ALLOW_INSECURE_HTTP` | `false`                      | Required when `MANAGEMENT_TLS_MODE=off`.                                                     |
-| `MANAGEMENT_SETUP_TOKEN`          | unset                        | Optional initial setup secret for existing automation. Accepts 32–4096 characters. |
-| `MANAGEMENT_PUBLIC_URL`          | derived                      | Must be an absolute `https://` URL. Used in generated agent setup snippets and browser links. |
+| `MANAGEMENT_SETUP_TOKEN`          | unset                        | Optional initial setup secret of 32–4096 bytes. Otherwise, network setup generates `${CONFIG_DIR}/setup-token` on each startup until the first user exists. See [First login](../getting-started/first-login). |
+| `MANAGEMENT_PUBLIC_URL`          | derived                      | Absolute management URL for setup snippets and browser links. HTTPS is required unless explicitly running insecure HTTP. |
 | `MANAGEMENT_TRUSTED_PROXY_CIDRS` | empty                        | Comma/space-separated CIDRs allowed to supply the management client-IP header. Keep empty for direct management access. |
 | `MANAGEMENT_CLIENT_IP_HEADER`    | `X-Forwarded-For`            | Client-IP header accepted only from a peer in `MANAGEMENT_TRUSTED_PROXY_CIDRS`.                |
 | `MANAGEMENT_CLIENT_IP_MODE`      | `trusted_chain`              | `trusted_chain` for an append-only trusted chain, or `single_ip` when the edge overwrites one IP. |
-| `MANAGEMENT_ADVERTISE_HOST`      | detected                     | Hostname/IP used for auto-generated management certificates and default URL.                 |
+| `MANAGEMENT_ADVERTISE_HOST`      | detected                     | Hostname/IP for generated management certificates and the default URL when `MANAGEMENT_PUBLIC_URL` is unset.                 |
 | `MANAGEMENT_TLS_EXTRA_HOSTS`     | empty                        | Comma-separated extra DNS/IP names for auto management TLS.                                  |
 | `PUBLIC_CACHE_DIR`               | `${CONFIG_DIR}/cache/public` | Disk directory for public cache body files.                                                  |
 | `PUBLIC_MAX_HEADER_BYTES`        | `65536`                      | Maximum public request-header bytes; range `16384`–`1048576`.                                |
@@ -45,7 +45,7 @@ Set these on the server process via `.env` or environment. They control manageme
 | `PUBLIC_MAX_CONNECTIONS_PER_TARGET` | `0` | Optional per-origin direct-upstream connection ceiling; range `1`–`1000000`. `0` uses resource-accounted connections without a fixed per-origin ceiling. |
 | `BOOTSTRAP_AGENT_ID`             | empty                        | Bootstrap agent public ID. Must be set with name and token.                                  |
 | `BOOTSTRAP_AGENT_NAME`           | empty                        | Bootstrap agent display name.                                                                |
-| `BOOTSTRAP_AGENT_TOKEN`          | empty                        | Bootstrap agent token. Configured values must be at least 32 characters; generate them with a CSPRNG. Stored as a hash. |
+| `BOOTSTRAP_AGENT_TOKEN`          | empty                        | Bootstrap agent token. Configured values must be 32–4096 bytes. Generate them with a CSPRNG. Stored as a hash. |
 | `AGENT_UPDATES_ENABLED`          | `true`                       | Enables the GitHub release catalog and managed update campaign API. Set to `false` to disable managed updates. Campaign creation remains fail-closed unless a canonical compatible manifest is available from the pinned repository and channel. |
 | `AGENT_UPDATE_REPOSITORY`        | `Kirari04/p2pstream`         | Fixed GitHub `owner/repo` used to resolve exact immutable release assets. URLs and arbitrary hosts are rejected. |
 | `AGENT_UPDATE_CHANNEL`           | build channel or `stable`    | Pinned `stable` or `staging` catalog. Official images derive it from their build identity. Staging resolves only the exact running SemVer prerelease; persisted floors cannot cross channels. |
@@ -107,7 +107,7 @@ If every login throttle slot is occupied by an active block, new failed-login ke
 
 ### Agent Variables
 
-Set these on each agent host via `/etc/p2pstream/agent.env` or the generated installer environment. The agent permits loopback targets by default, which supports the common same-host service case without granting access to the rest of the agent's network. The setup dialog can write a narrower or broader allowlist when needed.
+Pass these to the agent process through its environment. On Linux, the generated systemd service reads `/etc/p2pstream/agent.env`. The agent command does not automatically load a working-directory `.env`. The agent permits loopback targets by default, which supports the common same-host service case without granting access to the rest of the agent's network. The setup dialog can write a narrower or broader allowlist when needed.
 
 When tunnel window or concurrency values are supplied to the installer, they are written to `agent.env` and the effective last numeric assignments are preserved by later reinstalls that do not provide replacements. Preservation is preflighted before installer mutations and fails closed if the existing environment file is unreadable or uses unsupported or multiline syntax. Supplying both numeric values explicitly avoids reading them from the old file, but the installer may still read that file to preserve `AGENT_ALLOW_TARGETS` or `AGENT_ALLOW_ANY_TARGET` unless a destination policy is supplied or explicitly cleared.
 
@@ -163,9 +163,9 @@ Set these as environment variables before running the Linux agent installer scri
 - `MANAGEMENT_TLS_MODE=off` requires `MANAGEMENT_ALLOW_INSECURE_HTTP=true`.
 - `MANAGEMENT_PUBLIC_URL` must be absolute and must use `https`, unless management TLS is off and insecure HTTP is explicitly allowed.
 - `MANAGEMENT_BIND_ADDRESS` defaults to all interfaces so agents and remote clients can connect. Set it to `127.0.0.1` only for local-only management or when a local reverse proxy fronts management.
-- A configured `BOOTSTRAP_AGENT_TOKEN` must contain at least 32 characters of cryptographically random data.
+- A configured `BOOTSTRAP_AGENT_TOKEN` must contain 32–4096 bytes of cryptographically random data.
 - `MANAGEMENT_TRUSTED_PROXY_CIDRS` accepts explicit CIDRs but rejects `/0` catch-all ranges. Headers from other peers are ignored. A trusted peer with a missing or malformed identity header cannot attempt login.
-- Public header, body, idle-timeout, concurrency, and connection limits must stay within their documented bounds; the per-target request ceiling cannot exceed the global ceiling.
+- Public header, body, idle-timeout, concurrency, and connection limits must stay within their documented bounds; per-target and per-client request ceilings cannot exceed an explicit global request ceiling. The per-peer connection ceiling cannot exceed an explicit global connection ceiling.
 - Proxy target URLs are origins only: `http://` or `https://` plus host and optional port. Configure upstream authentication separately; paths, queries, fragments, and URL credentials are rejected.
 - `TUNNEL_MAX_STREAM_WINDOW_BYTES` must be at least `262144` and at most `1073741824`.
 - `TUNNEL_MAX_CONCURRENT_REQUESTS` must be between `1` and `2048` when explicitly set on an agent. Upgrade server and agent together to use the current adaptive capacity headers. When the value is absent, matching current peers use adaptive admission with `65536` only as an implementation guard. An explicit fixed value remains supported; an older agent that omits capacity remains fixed at `64`.
@@ -208,7 +208,7 @@ P2PSTREAM_HTTPS_PORT=443
 P2PSTREAM_MANAGEMENT_PORT=8081
 ```
 
-Compose defaults `MANAGEMENT_BIND_ADDRESS` to `0.0.0.0` inside the container; set it in `.env` to a narrower address only when the management service should not listen on every container interface.
+Keep `MANAGEMENT_BIND_ADDRESS=0.0.0.0` inside the container for Docker port forwarding. The quickstart sets `P2PSTREAM_MANAGEMENT_PUBLISH_ADDRESS=127.0.0.1` for local first login. Set that variable to a reachable host interface address for direct remote management. Omitting it publishes management on all host interfaces.
 
 Binary/systemd server environment:
 

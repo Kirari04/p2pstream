@@ -2,7 +2,7 @@
 
 Traffic shaper rules limit upload and/or download throughput for matching requests.
 
-In the management UI, choose **Traffic policy -> Traffic shaper**. Traffic shapers have a dedicated tab with a rule count, text and enabled-state filters, and compact columns for the rule, match and key, budget and scope, priority and state, and actions. They are not combined with cache rules; use the adjacent **Cache** tab for cache eligibility and storage.
+In the management UI, choose **Traffic Policy → Traffic shaper**. Traffic shapers have a dedicated tab with a rule count, text and enabled-state filters, and compact columns for the rule, match and key, budget and scope, priority and state, and actions. They are not combined with cache rules; use the adjacent **Cache** tab for cache eligibility and storage.
 
 ## Exact Fields And Defaults
 
@@ -43,7 +43,7 @@ WHERE lower(key_parts_json) LIKE '%forwarded%'
    OR lower(key_parts_json) LIKE '%connecting-ip%';
 ```
 
-Byte rates and exempt bytes must be non-negative. Use realistic rates so operational debugging remains clear.
+Each rate must be between zero and 1 TiB/s, and at least one direction must have a positive rate. Burst and each exemption must be between zero and 1 GiB. The UI accepts KiB/s and KiB, while the API uses bytes per second and bytes.
 
 <figure class="doc-screenshot">
   <img src="../assets/new/traffic_policies_cache_and_trafficshaper.png" alt="p2pstream Traffic Policy Traffic Shaper tab showing a filterable rule table with match and key, upload and download budget, scope, priority, state, and actions">
@@ -57,7 +57,7 @@ Byte rates and exempt bytes must be non-negative. Use realistic rates so operati
 
 ## Runtime Effects
 
-Traffic shapers run after WAF and rate-limit checks and before route/target forwarding. Shaping wraps streaming request and response bodies, so very small responses may finish before the limit is noticeable.
+Traffic shapers run after WAF, rate-limit, and route access checks and before route/target forwarding. Shaping wraps streaming request and response bodies, so very small responses may finish before the limit is noticeable.
 
 After a successful `101 Switching Protocols` response, the same rule remains attached to the upgraded connection. Bytes read from the upstream WebSocket consume the download budget, and bytes written to it consume the upload budget. The proxy preserves the bidirectional stream while doing this; shaping does not replace the upgrade body with a read-only wrapper.
 

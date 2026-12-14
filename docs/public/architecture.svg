@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-labelledby="title desc">
   <title id="title">p2pstream architecture</title>
-  <desc id="desc">Public clients reach HTTP and HTTPS listeners on the p2pstream server. Requests pass through WAF and traffic policy checks, then route to direct upstreams, static responses, or remote agents connected over an authenticated Yamux management tunnel.</desc>
+  <desc id="desc">Public clients reach HTTP and HTTPS listeners on the p2pstream server. After site and route matching, policy checks govern access to direct upstreams, static responses, or remote agents connected over an authenticated Yamux management tunnel.</desc>
   <defs>
     <style>
       .bg { fill: #0d1117; }
@@ -43,7 +43,7 @@
   <text class="small" x="414" y="218">WAF + policy</text>
   <text class="mono" x="414" y="237">captcha, queue, limits, shapers</text>
   <rect class="box" x="390" y="270" width="310" height="58" rx="8"/>
-  <text class="small" x="414" y="294">Routing engine</text>
+  <text class="small" x="414" y="294">Sites and routes</text>
   <text class="mono" x="414" y="313">host, path, priority, redirects</text>
   <rect class="box" x="390" y="362" width="146" height="58" rx="8"/>
   <text class="small" x="414" y="386">Management</text>

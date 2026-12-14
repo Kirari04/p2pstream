@@ -95,7 +95,7 @@ configuration; enabling updates on the parent does not configure the remote.
 
 ## Enroll hosts once
 
-Open **Agents → Updates**. An unenrolled host has an **Enable managed updates** action. The UI
+Connect the host so management can read its tunnel version and commit. Open **Agents → Updates** and choose **Enable managed updates** for that host. The UI
 uses the same setup dialog as **Install agent** and **Reinstall / repair**, with
 an editable Management URL, release details, and optional local files.
 Enrollment preserves the host's existing management CA and agent configuration.
@@ -133,13 +133,13 @@ restart.
 
 ## Roll out a release
 
-1. Open **Agents → Updates** and confirm the release shows **Verified**.
+1. Open **Agents → Updates** and confirm the release shows **Verified manifest** and the management authority is pinned.
 2. Choose **Plan rollout** and select enrolled connected agents.
 3. Set canary size, wave size, maximum unavailable, route quorum, and healthy
    dwell.
 4. Choose **Preview safety** and resolve any eligibility or compatibility
    failure.
-5. Start the campaign.
+5. Choose **Start campaign**.
 
 Only the current canary or wave stages, avoiding a fleet-wide download burst.
 Before activation the server cordons the agent, retires reusable idle streams,
@@ -169,17 +169,21 @@ the state filter narrows the list to completed or cancelled campaigns.
 
 ## Failure and recovery
 
+Choose **Open campaign** on the host row to inspect the assignment. **Retry failed** restarts eligible staging work in a running or paused campaign. **Recover agents** requests rollback for blocked, cordoned hosts. A delayed signed receipt (`activate_receipt_delayed` or `rollback_receipt_delayed`) still requires recovery before routing resumes.
+
 Cancelling a campaign does not immediately release hosts with an outstanding activation authorization. They remain cordoned and reserved until the privileged updater attests rollback and the agent establishes a fresh tunnel. A blocked host in a cancelled campaign can use **Recover agents** (called **Retry** in older interfaces) to request recovery. When rollback is already pending, wait for the updater instead of retrying the same assignment again. A paused campaign must be resumed or cancelled before its queued rollback can execute.
 
 After verified recovery, the historical assignment remains **failed**, with desired action **none** and traffic eligible. That host can be selected in **Plan rollout** again. If the updater is stale or rollback times out, inspect the updater and activator service journals on the host; cancelling or refreshing the browser cannot replace that missing host evidence. Administrator-authorized recovery still requires root signature validation and a fresh tunnel carrying the exact restored build.
 
-If the worker journal reports `root action report does not match its signed result receipt`, inspect the signed root receipt and the exact result fields in the report. Current management requires the manifest, artifact, restored version, and restored commit to match that receipt; an empty or partial legacy envelope is unsupported. Durable signed action and failure results are replayed in place after a lost response. Do not delete or edit host receipts, rotate the agent token, or reinstall the live agent to clear a reporting error. Complete the previous-release repair and re-enrollment steps in [Upgrades](./upgrades) before the planned v0.1.53 cutover.
+If the worker journal reports `root action report does not match its signed result receipt`, inspect the signed root receipt and the exact result fields in the report. Current management requires the manifest, artifact, restored version, and restored commit to match that receipt; an empty or partial legacy envelope is unsupported. Durable signed action and failure results are replayed in place after a lost response. Do not delete or edit host receipts, rotate the agent token, or reinstall the live agent to clear a reporting error. For a legacy installation crossing the v0.1.53 boundary, follow the preparation steps in [Upgrades](./upgrades).
 
 If a host enrolled successfully but shows **Worker stale**, check the updater
-service and timer journals. Complete stale-host repair with the previous release
-before the planned v0.1.53 cutover; v0.1.53 does not reconstruct obsolete updater
-state or service conditions. Keep the existing agent token, live binary, and
-destination policy while performing that repair.
+service and timer journals. With a trusted release and pinned authority available,
+choose **Repair updater** and run the generated command on the original enrolled
+host. Even during an active assignment, management accepts repair if the host
+retains its updater and activator keys, OS, architecture, repository and
+authority binding. Keep the existing updater state and receipts. Check **Pinned
+rescue** for fresh check-ins and follow recovery in the existing campaign.
 
 Re-enrolling or repairing an already managed host updates its rescue runner and keeps its existing agent binary and rollback state. Upgrading that binary requires a rollout campaign. A successful repair message alone does not confirm that the agent upgraded; check **Live tunnel** and the campaign result.
 
@@ -213,9 +217,9 @@ back, inspect the agent service journal and candidate slot permissions. Current
 updater state requires the protected executable and version directory to be
 readable and executable with mode `0755`, with the existing no-follow, owner,
 type, digest, and size checks. It does not repair legacy slot modes during
-retry. Complete that repair with the previous release before the planned v0.1.53
-cutover; changing only the management server or live agent binary does not
-replace the pinned runner.
+retry. Repair legacy slot permissions before crossing the v0.1.53
+boundary. Changing only the management server or live agent binary leaves
+the pinned runner in place.
 
 - A failed download, manifest, size, or digest check never reaches the
   privileged helper.
@@ -242,10 +246,10 @@ Stable and staging use the same automatic build/verify/publish workflow. A push
 to `staging` publishes a unique `vX.Y.Z-staging.N` prerelease; stable is
 dispatched from `main` with an exact `vX.Y.Z`. Both build Linux `amd64` and
 `arm64` binaries and images, verify every byte against the canonical manifest,
-publish immutable version and commit aliases, create the GitHub release, read
-its assets back, and finally move only the matching `staging` or `latest` image
-alias. No signing ceremony, release key, signature secret, draft/publish split,
-or workstation is required.
+publish immutable version and commit aliases, create a draft GitHub release,
+verify its uploaded assets byte for byte, publish it, and finally move only
+the matching `staging` or `latest` image alias. The workflow handles both draft
+and publication automatically.
 
 Enable GitHub immutable releases for defense in depth. Configure the manifest
 validity, security/minimum-safe, server/updater/protocol compatibility, and
@@ -258,7 +262,7 @@ rollbacks should pin the version tag or OCI digest rather than a channel alias.
 The manifest generator requires at least `v0.1.53-staging.88` for the pinned
 updater, or the configured `AGENT_UPDATE_UPDATER_MIN_VERSION` if higher, and
 rejects incompatible maximums. This release floor does not replace the persisted
-state checks required for the planned v0.1.53 cutover. Updater range bounds accept canonical SemVer
+state checks introduced at the v0.1.53 cutover. Updater range bounds accept canonical SemVer
 prereleases; server compatibility and minimum-safe-version bounds keep their
 current stable-version rules. Before upgrading to v0.1.53, upgrade management to `v0.1.53-staging.90`, complete
 pending recovery, and repair or re-enroll older pinned updaters with the
@@ -294,7 +298,6 @@ for inspection. The harness refuses to provision the workstation.
 This test covers one Linux amd64 agent. It does not simulate a multi-agent
 route quorum, active routed request draining, ARM64, production GitHub/OCI
 publication, or a pre-existing host's arbitrary configuration. Candidate
-binaries use the same current source with distinct build identities; the old
-worker uses its historical source while the privileged activator stays fixed.
+and baseline binaries use the same current source with distinct build identities.
 Unit and lifecycle tests cover additional state transitions and failure
 injection, and a production rollout still begins with a canary.

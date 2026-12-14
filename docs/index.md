@@ -21,7 +21,7 @@ features:
     link: /getting-started/quickstart
     linkText: Use the quickstart
   - title: Publish an app
-    details: Create a listener, route, target, and TLS mapping for a service the server can reach.
+    details: Assign a listener to a draft site, add a route and target, check TLS, and publish.
     link: /guides/publish-a-service
     linkText: Publish a direct target
   - title: Use a remote agent
