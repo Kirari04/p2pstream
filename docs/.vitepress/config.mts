@@ -107,6 +107,7 @@ export default defineConfig({
           { text: "Observability", link: "/concepts/observability" },
           { text: "Backup and Restore", link: "/operations/backup-restore" },
           { text: "Upgrades", link: "/operations/upgrades" },
+          { text: "Managed Agent Updates", link: "/operations/managed-agent-updates" },
           { text: "Systemd", link: "/operations/systemd" },
           { text: "Screenshots", link: "/reference/screenshots" }
         ]
@@ -120,7 +121,6 @@ export default defineConfig({
           { text: "Ports", link: "/reference/ports" },
           { text: "LLM-Ready Docs", link: "/reference/llms" },
           { text: "License", link: "/reference/license" },
-          { text: "Development and Releases", link: "/development/local-development" },
           { text: "Database", link: "/reference/database" },
           { text: "Sites and Domain Aliases", link: "/reference/sites" },
           { text: "Routing Rules", link: "/reference/routing-rules" },
@@ -134,6 +134,16 @@ export default defineConfig({
           { text: "WAF", link: "/reference/waf" },
           { text: "Identity-Aware Access", link: "/reference/access-control" },
           { text: "Cache", link: "/reference/cache" }
+        ]
+      },
+      {
+        text: "Development",
+        items: [
+          { text: "Local Development and Releases", link: "/development/local-development" },
+          { text: "Management UI Design", link: "/development/management-ui-design" },
+          { text: "Build Security and Smoke Tests", link: "/development/build-security" },
+          { text: "Public HTTP Parser Ownership", link: "/operations/proxy-public-parser-ownership" },
+          { text: "Evidence Storage", link: "/development/evidence" }
         ]
       }
     ],

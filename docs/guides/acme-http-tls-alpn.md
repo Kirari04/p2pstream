@@ -19,9 +19,9 @@ The hostname must be a publicly resolvable fully-qualified domain name. `localho
 
 ## Steps
 
-1. Open **Proxy -> Listeners**.
-2. For HTTP-01, ensure an HTTP listener is enabled and running on container port `80`; use **More -> Enable listener** and **Start** as needed.
-3. For TLS-ALPN-01, ensure an HTTPS listener is enabled and running on container port `443`; use **More -> Enable listener** and **Start** as needed.
+1. Open **Proxy → Public Listeners**.
+2. For HTTP-01, ensure an HTTP listener is enabled and running on container port `80`; use **More → Enable listener** and **Start** as needed.
+3. For TLS-ALPN-01, ensure an HTTPS listener is enabled and running on container port `443`; use **More → Enable listener** and **Start** as needed.
 4. Open **TLS**, select **Add certificate**, and create a certificate mapping:
 
    | Field | Value |
@@ -40,7 +40,7 @@ The hostname must be a publicly resolvable fully-qualified domain name. `localho
 
 ## Verification
 
-The certificate status should move from pending or renewing to ready.
+The certificate status should move from pending or renewing to ready. If you tested with staging, switch the CA to production and renew before checking browser or curl trust. Publish a [site](../reference/sites) for the hostname to test routing as well.
 
 Run:
 
@@ -52,7 +52,7 @@ curl -I https://app.example.com
 
 | Symptom | Check |
 | --- | --- |
-| Status stays error | Open **TLS** and read the mapping's **Last error** row. |
+| Status stays error | Open **TLS** and inspect the certificate issues below the mappings table. |
 | HTTP-01 fails | DNS and firewall must send port `80` to the p2pstream HTTP listener. |
 | TLS-ALPN-01 fails | DNS and firewall must send port `443` to the p2pstream HTTPS listener. |
 | Wildcard rejected | Use DNS-01 with a Cloudflare DNS credential. |

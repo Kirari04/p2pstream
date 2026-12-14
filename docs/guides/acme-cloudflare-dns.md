@@ -58,9 +58,9 @@ Use DNS-01 when you need `*.example.com`, or when HTTP-01 and TLS-ALPN-01 cannot
 
 4. After staging issuance works, switch the CA to Let's Encrypt production and renew.
 
-5. Create matching routes. Wildcard TLS only provides the certificate.
+5. Under **Proxy → Sites**, assign the hostnames to sites on `public-https`, add routes, and publish the sites. The wildcard certificate supplies TLS coverage. Each site still needs its own routing configuration.
 
-   | Host pattern | Path prefix | Target |
+   | Site hostname | Route path prefix | Target |
    | --- | --- | --- |
    | `app.example.com` | `/` | `app` |
    | `media.example.com` | `/` | `media` |
@@ -82,7 +82,7 @@ curl -I https://app.example.com
 | Certificate issuance fails | Token must edit DNS records for the zone. |
 | Public delegation mismatch | The configured Zone ID must identify the active Cloudflare zone whose assigned nameservers match the domain's public NS records. |
 | Authoritative TXT check times out | Permit outbound UDP and TCP port 53 from the p2pstream container to the authoritative nameservers. The error identifies the nameserver that did not return the expected record. |
-| TLS works but route fails | Open the hostname's site under **Proxy -> Sites**, check publication and listener assignments, and add or fix its route. |
+| TLS works but route fails | Open the hostname's site under **Proxy → Sites**, check publication and listener assignments, and add or fix its route. |
 | Apex host not covered | `*.example.com` does not cover `example.com`; add a separate mapping if needed. |
 
 ## Next Steps

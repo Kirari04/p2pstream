@@ -2,15 +2,16 @@
 
 Environments let one p2pstream management console operate other p2pstream instances. Each remote environment is an HTTPS management URL plus an admin access token and a pinned certificate trust decision.
 
-The local instance is always available as the virtual **Local** environment in the header environment selector. It is not a row in the remote-environment registry. Remote environments are stored only on the control-plane instance where they are created and are managed by choosing **Environments** under **System**.
+The local instance is always available as the virtual **Local** environment in the environment selector. It is not a row in the remote-environment registry. Remote environments are stored only on the control-plane instance where they are created and are managed by choosing **Environments** under **System**.
 
 ## API Tokens
 
-Create API tokens by choosing **API tokens** under **System**. The page operates on the instance selected in the header environment selector. Tokens start with `p2pat_` and are shown once. Select **Read only** for integrations that read status, dashboard data, or public proxy configuration. Use administrator access for remote management. You can disable and re-enable a token or revoke it permanently. Resetting a management password revokes every management API token on that instance.
+Create API tokens by choosing **API Tokens** under **System**. The page operates on the instance selected in the environment selector. Tokens start with `p2pat_` and are shown once. Select **Read only** for integrations that read status, dashboard data, or public proxy configuration. Use administrator access for remote management. You can disable and re-enable a token or revoke it permanently. Resetting a management password revokes every management API token on that instance.
 
 | Field | Behavior |
 | --- | --- |
 | Name | Required and unique. |
+| Read only | Limit access to supported read operations. Leave unchecked for administrator access. |
 | Expiry | Optional. Empty means the token never expires. |
 | Enabled | Disabled tokens cannot authenticate. |
 | Last used | Updated after successful bearer authentication. |
@@ -30,14 +31,14 @@ Use direct transport when the control-plane server can reach the target manageme
 
 1. On the target p2pstream instance, create an admin access token.
 2. On the control-plane instance, choose **Environments** under **System**, then choose **Add environment**.
-3. Enter a unique name and an absolute `https://` management URL with no fragment.
+3. Enter a unique name and an absolute `https://` management URL with no embedded credentials, query string, or fragment.
 4. Select **Direct** transport.
 5. Paste the target access token.
 6. Choose **Create environment**.
 7. Choose **Discover certificate**, then **Review trust**. Verify the full SHA-256 fingerprint and certificate identity before choosing **Trust certificate**.
-8. Choose **Test**, then select the remote from the header environment selector.
+8. Choose **Test**, then select the remote from the environment selector.
 
-The URL is normalized without a trailing slash. HTTP URLs are not accepted for environments.
+The server removes trailing slashes from the URL path. The response-header timeout defaults to 10,000 ms and accepts values from 1,000 to 300,000 ms.
 
 <figure class="doc-screenshot">
   <img src="../assets/new/settings_environment_editor_modal.png" alt="p2pstream Edit Environment drawer showing name, management URL, Direct or Agent transport, retained access-token state, response-header timeout, and enabled state">
@@ -45,8 +46,8 @@ The URL is normalized without a trailing slash. HTTP URLs are not accepted for e
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/environment_settings_page.png" alt="p2pstream Environments page under System showing a registered remote's URL, Direct transport, token state, certificate trust, reachability, Review trust, Test, and More actions">
-  <figcaption>The registry contains remote environments only. Its compact columns combine endpoint and transport details, certificate trust, reachability, and the actions needed before a remote can be selected; Local remains in the header selector.</figcaption>
+  <img src="../assets/new/environment_settings_page.png" alt="Remote environment registry with endpoint, trust status, connectivity tests, and certificate review">
+  <figcaption>The registry contains remote environments only. Its compact columns combine endpoint and transport details, certificate trust, reachability, and the actions needed before a remote can be selected; Local remains in the environment selector.</figcaption>
 </figure>
 
 ## Register An Agent-Routed Environment
@@ -56,7 +57,7 @@ Use agent transport when the control-plane server cannot reach the target direct
 1. Create or connect an agent on the control-plane instance.
 2. On the target instance, create an admin access token.
 3. Choose **Environments** under **System**, choose **Add environment**, and select **Agent** transport.
-4. Pick the connected local agent that can reach the target management URL.
+4. Enter a unique name and the target HTTPS management URL. Pick a connected local agent whose destination policy allows the target host and port. The default agent policy only permits loopback destinations.
 5. Paste the target access token.
 6. Create the environment, discover the certificate through the agent, choose **Review trust**, verify its identity, and trust it.
 
@@ -90,7 +91,7 @@ For certificate rotation, rediscover the certificate, confirm the new fingerprin
 
 ## Operational Behavior
 
-The header environment selector controls selected-instance views such as Overview, Monitor, Proxy, Agents, Traffic policy, Templates, TLS, and API tokens. Setup, login, logout, current user, and the Environments registry always stay local.
+The environment selector in the sidebar or compact header controls selected-instance views such as Overview, Monitor, Proxy, Agents, Traffic policy, Templates, TLS, and API tokens. Setup, login, logout, current user, Management TLS, and the Environments registry always stay local.
 
 The Environments table separates certificate trust from reachability. Depending on state, the primary certificate action is **Discover certificate**, **Review trust**, or **Refresh certificate**. **Test** checks the trusted endpoint. **More** contains **Edit environment** and **Delete environment**; deleting removes the saved endpoint and access token from the control-plane instance.
 
@@ -99,7 +100,7 @@ When switching environments, traffic tracing reconnects to the selected environm
 ## Security Notes
 
 - Environment access tokens grant admin access to the target p2pstream instance.
-- Environment access tokens are stored by the control-plane instance because it must replay them to proxy unattended management requests.
+- Environment access tokens are stored encrypted by the control-plane instance because it must replay them to proxy unattended management requests.
 - HTTPS is required for every remote environment.
 - Environment certificate verification is pinned and hostname-checked, not skipped.
 - Certificate discovery never sends access tokens.

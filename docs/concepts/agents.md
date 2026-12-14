@@ -22,6 +22,8 @@ p2pstream.io/agent-id=<agent public ID>
 
 Agent target selectors require at least one label. All selector labels must match the same enabled agent. Empty label values are allowed, but use them intentionally because `role=` matches only agents whose `role` label is present and empty.
 
+Agents enforce a local destination allowlist independently of route labels. New agents permit only loopback addresses (`127.0.0.0/8` and `::1/128`). To reach another host, enter a hostname, IP address, or CIDR with an optional port in **Advanced setup options → Agent destination allowlist** before copying the setup command. Explicit entries replace the loopback defaults. See [Agent configuration](../reference/configuration) and the [CLI reference](../reference/cli).
+
 Agents connect outbound to management:
 
 - HTTPS for stats and API calls.
@@ -66,7 +68,7 @@ AGENT_TLS_KEY_FILE=/etc/p2pstream/agent.key.pem
 - [Systemd uninstall](../operations/systemd#uninstall-agent)
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/agents_page.png" alt="p2pstream Agents Fleet tab showing attention-first agent rows, fleet metrics, search, state filtering, health, load, and row actions">
+  <img src="../assets/new/agents_page.png" alt="Agents Fleet with searchable registered agents, connection state, load, and investigation actions">
   <figcaption>The Fleet tab puts agents needing attention first and keeps investigation and editing visible while less frequent lifecycle actions remain in the row menu.</figcaption>
 </figure>
 

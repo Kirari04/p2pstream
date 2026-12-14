@@ -22,7 +22,7 @@ Example:
 
 ## Steps
 
-1. Open **Proxy -> Listeners**. Keep the seeded HTTPS listener, or select **Add listener** to create one:
+1. Open **Proxy → Public Listeners**. Keep the seeded HTTPS listener, or select **Add Listener** to create one:
 
    | Field | Value |
    | --- | --- |
@@ -32,7 +32,7 @@ Example:
    | Port | `443` |
    | Enabled | On |
 
-2. Open **Proxy -> Sites**, select **Add site**, and save a draft with hostname `app.example.com` and the HTTPS listener from step 1. The site stays open so you can complete its routes before publishing. Select **Add first route** in the site workspace:
+2. Open **Proxy → Sites**, select **Add site**, and save a draft with hostname `app.example.com` and the HTTPS listener from step 1. The site stays open so you can complete its routes before publishing. Select **Add the first route** in the site workspace:
 
    | Field | Value |
    | --- | --- |
@@ -61,7 +61,7 @@ Example:
      <figcaption>The route drawer keeps the match and its targets together. For a direct target, review the server-owned upstream URL, transport, response-header timeout, weight, and origin TLS verification policy before saving.</figcaption>
    </figure>
 
-4. Save the route to return to the same site. Use its readiness summary to configure certificate coverage for `app.example.com` on the HTTPS listener. Certificate mappings are also available under **TLS -> Add Certificate**.
+4. Save the route to return to the same site. Use its readiness summary to configure certificate coverage for `app.example.com` on the HTTPS listener. Certificate mappings are also available under **TLS → Add Certificate**.
 
    | Validation path | Use when |
    | --- | --- |
@@ -84,10 +84,10 @@ Run:
 curl -I https://app.example.com
 ```
 
-Then check **Overview** for request counts and status classes. If you need request-stage details, open **Monitor -> Traffic**, enable **Tracing**, repeat the request, and inspect the selected route target in **Recent traces**.
+Then check **Overview** for request counts and status classes. If you need request-stage details, open **Monitor → Traffic**, enable **Tracing**, repeat the request, and inspect the selected route target in **Recent traces**.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/traffic_trace_request_details.png" alt="p2pstream Trace details drawer showing the request outcome, resolved listener, route and target, lifecycle, and policy decisions">
+  <img src="../assets/new/traffic_trace_request_details.png" alt="Trace details for a request handled through a remote agent, including its outcome, timing, route, and target">
   <figcaption>The Trace details drawer confirms which listener, route, and target handled the request, whether cache or traffic-shaping policy was involved, and the retained request lifecycle.</figcaption>
 </figure>
 
@@ -100,7 +100,7 @@ Then check **Overview** for request counts and status classes. If you need reque
 | Fallback/self-signed certificate | Add or fix the **TLS** certificate mapping for the requested hostname. |
 | Route does not match | Confirm the site is published and enabled, its hostname and listener assignments, and the route's path prefix and priority. |
 
-For frontend assets such as CSS, JavaScript, images, and fonts, configure public asset caching under **Traffic policy -> Cache**. See [Public Asset Cache](../concepts/cache).
+For frontend assets such as CSS, JavaScript, images, and fonts, configure public asset caching under **Traffic Policy → Cache**. See [Public Asset Cache](../concepts/cache).
 
 ## Next Steps
 

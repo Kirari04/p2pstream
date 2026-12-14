@@ -1,6 +1,10 @@
 # p2pstream Docs Audit
 
-Date: 2026-05-16
+## December 14, 2026 review
+
+The reference revision for this review is `dev` at `e1e9f3824b31ab6535b7f82e445d4c991d02f6aa`. This pass covers installation, setup-token handling, recovery, sites and destination policies, request retention, agent updates, and contributor workflows. Use the current guides for procedures. The earlier reviews below describe previous releases.
+
+## May 16, 2026 baseline
 
 Management UI follow-up: 2026-07-12
 

@@ -13,10 +13,10 @@ Use rate limits for login forms, expensive API endpoints, public probes, or clie
 
 ## Steps
 
-1. Open **Traffic policy -> Rate limits** and select **Add rate-limit rule**.
+1. Open **Traffic Policy → Rate limits** and select **Add rate-limit rule**.
 
    <figure class="doc-screenshot">
-     <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="p2pstream Traffic policy WAF page showing separate Rate limits, WAF, Cache, and Traffic shaper tabs">
+     <img src="../assets/new/traffic_policies_waf_and_ratelimits.png" alt="WAF rules with separate navigation for Captcha Providers, GeoIP, and Trusted Proxies">
      <figcaption>Rate limits and WAF are separate Traffic policy tabs. Both evaluate before route resolution and can reject or challenge a request before it reaches an upstream.</figcaption>
    </figure>
 
@@ -39,7 +39,6 @@ Use rate limits for login forms, expensive API endpoints, public probes, or clie
    | Algorithm | Sliding window |
    | Limit | `10` |
    | Window seconds | `60` |
-   | Burst | `0` |
 
    For APIs that should allow short bursts, use token bucket:
 
@@ -50,7 +49,7 @@ Use rate limits for login forms, expensive API endpoints, public probes, or clie
    | Window seconds | `60` |
    | Burst | `240` |
 
-4. Configure key parts. Key parts are concatenated with `|` and hashed — each unique combination gets its own counter. Default key is remote IP. Add key parts when you need a more specific budget:
+4. Configure key parts. Each distinct combination of key values gets its own counter. Default key is remote IP. Add key parts when you need a more specific budget:
 
    - remote IP + host,
    - remote IP + path,
@@ -75,13 +74,13 @@ Use rate limits for login forms, expensive API endpoints, public probes, or clie
 
 ## Verification
 
-Send repeated matching requests and watch **Overview -> Problem Signals** or **Monitor -> Traffic** tracing. A limited request should return `429` and should not reach route/target selection.
+Send repeated matching requests and watch **Overview → Response outcomes** or **Monitor → Traffic** tracing. A limited request should return `429` and should not reach route/target selection.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| Every user is limited together | p2pstream may see one reverse-proxy IP; add key parts or place p2pstream at the edge. |
+| Every user is limited together | Configure the immediate proxy under **Traffic Policy → WAF → Trusted Proxies** and use the remote IP key. |
 | Rule never fires | Confirm method, protocol, host pattern, path prefix, and priority. |
 | Bursts are too large | Burst cannot exceed 10x limit and should be set intentionally. |
 | Template option rejected | Rate-limit responses can only use generic body templates. |

@@ -2,7 +2,7 @@
 
 Rate limit rules are global public proxy rules evaluated after WAF rules and before traffic shapers and route resolution.
 
-In the management UI, choose **Traffic Policy -> Rate Limits**. The Rate Limits tab has its own rule count, text and enabled-state filters, and compact columns for the rule, match and key, budget and response, priority and state, and actions.
+In the management UI, choose **Traffic Policy → Rate Limits**. The Rate Limits tab has its own rule count, text and enabled-state filters, and compact columns for the rule, match and key, budget and algorithm, order and state, and actions.
 
 ## Exact Fields And Defaults
 
@@ -17,7 +17,7 @@ In the management UI, choose **Traffic Policy -> Rate Limits**. The Rate Limits 
 | Response content type | `text/plain; charset=utf-8` |
 | Default key | remote IP |
 | Max key parts | `8` |
-| Max value matchers | `32` |
+| Max custom response headers | `32` |
 
 Algorithms:
 
@@ -32,12 +32,12 @@ Algorithms:
 
 | Scenario | Recommended algorithm |
 | --- | --- |
-| Login or form endpoint — strict, no burst | Sliding window |
+| Login or form endpoint with a rolling request limit | Sliding window |
 | API endpoint — allow short bursts, then throttle | Token bucket |
 | Simple per-IP cap with minimal overhead | Fixed window |
-| Smooth, metered API throughput — eliminate all bursts | Leaky bucket |
+| Limit bursts while capacity drains at a steady rate | Leaky bucket |
 
-Token bucket is the default and works well for most API use cases. Use sliding window for sensitive endpoints like login where any burst tolerance is undesirable.
+Fixed window is the default. Sliding window counts requests in the preceding window, so clients cannot use two full budgets on either side of a fixed time boundary.
 :::
 
 ## Validation Rules
@@ -67,7 +67,7 @@ Key sources:
 - cookie,
 - query parameter.
 
-`REMOTE_IP` is the only built-in client-IP identity source. It uses the connection peer by default. When that peer belongs to an enabled source under **Traffic Policy -> WAF -> Trusted Proxies**, it uses the strictly resolved visitor address instead. Missing, malformed, or contradictory headers from a trusted source produce an unknown visitor address rather than falling back to attacker-controlled input.
+`REMOTE_IP` is the only built-in client-IP identity source. It uses the connection peer by default. When that peer belongs to an enabled source under **Traffic Policy → WAF → Trusted Proxies**, it uses the strictly resolved visitor address instead. Missing, malformed, or contradictory headers from a trusted source produce an unknown visitor address rather than falling back to attacker-controlled input.
 
 `HEADER` key parts remain supported for application headers such as `X-Plan`, but they cannot use forwarding or client-IP headers such as `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-Port`, or common client-IP variants. Configure proxy/CDN trust in **Traffic Policy → WAF → Trusted Proxies** rather than copying a client-IP header into a generic key part.
 
@@ -89,7 +89,7 @@ WHERE lower(key_parts_json) LIKE '%forwarded%'
 
 ## Runtime Effects
 
-When a request exceeds the selected rule's budget, p2pstream returns the configured response and does not run traffic shaping, route resolution, target selection, or cache lookup for that request.
+Every matching enabled rule can charge its own budget. The first rule to deny a request stops evaluation, and earlier charges remain in effect. When a request exceeds a rule’s budget, p2pstream returns the configured response and does not run traffic shaping, route resolution, target selection, or cache lookup for that request.
 
 When response body source is **Template**, p2pstream resolves the selected generic template body into the rule before serving the denial response. The rule's configured status, content type, generated rate-limit headers, and custom response headers still apply.
 

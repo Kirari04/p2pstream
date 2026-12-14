@@ -8,13 +8,12 @@ Use an agent-selected target when multiple hosts can reach the same upstream, or
 
 ## Prerequisites
 
-- At least two registered agents.
-- Each agent is installed, enabled, and connected.
-- Each agent host can reach the target URL.
+- At least two hosts that can reach management and the target URL.
+- A site where you can configure a forward route.
 
 ## Steps
 
-1. Open **Agents -> Fleet**, select **Add agent**, and create one agent per host.
+1. Open **Agents → Fleet**, select **Add agent**, and create one agent per host.
 
    | Agent | Suggested label |
    | --- | --- |
@@ -22,10 +21,10 @@ Use an agent-selected target when multiple hosts can reach the same upstream, or
    | `home-lab-b` | `site=home-lab` |
    | `workshop` | `site=workshop` |
 
-2. In each **Agent Setup** modal, copy and run the generated setup command, then wait until each agent shows connected.
+2. In each **Install Agent** modal, expand **Advanced setup options** and enter `media.local:8096` in **Agent destination allowlist**. A new agent allows only loopback by default. Copy and run the generated command on each host, then wait for the agents to connect.
 
    <figure class="doc-screenshot">
-     <img src="../assets/new/agents_page.png" alt="p2pstream Agents Fleet page showing fleet health and a searchable table of connected, offline, and disabled agents">
+     <img src="../assets/new/agents_page.png" alt="Agents Fleet with searchable registered agents, connection state, load, and investigation actions">
      <figcaption>The Fleet page is the pool inventory. Check connection state, uptime, active requests, and selectors here; use the Activity tab for runtime pressure and recent connection sessions.</figcaption>
    </figure>
 
@@ -36,7 +35,7 @@ Use an agent-selected target when multiple hosts can reach the same upstream, or
      <figcaption>Use shared labels for pools and the reserved exact-agent label only when a route must pin traffic to one specific registered agent.</figcaption>
    </figure>
 
-4. Open the relevant site under **Proxy -> Sites**, select **Add route** or a route's **Edit** action, then add an agent proxy target in the nested route drawer:
+4. Open the relevant site under **Proxy → Sites**, select **Add route** or a route's **Edit** action, then add an agent proxy target in the nested route drawer:
 
    | Field | Value |
    | --- | --- |
@@ -61,6 +60,8 @@ Use an agent-selected target when multiple hosts can reach the same upstream, or
    | Field | Value |
    | --- | --- |
    | Name | `media-workshop-fallback` |
+   | Type | Proxy |
+   | URL | `http://media.local:8096` |
    | Transport | Agent |
    | Agent selector | `site=workshop` |
    | Priority group | `1` |
@@ -75,7 +76,7 @@ If health checks are enabled, checks run through each matching connected agent. 
 
 Agent targets enforce the response-header timeout in the server-side transport. The default is `60000` ms.
 
-For flaky VPN paths, add an opt-in rule under **Traffic policy → Retries**. Start with `GET` and `HEAD`, one retry, and **Connection establishment only**. A retry stays on this target, excludes the failed agent, and uses the target's agent load-balancing policy to choose a replacement. At least two matching connected agents are required. See [Request Retries](../concepts/request-retries) before enabling broader failures, request-body replay, or methods with side effects.
+For flaky VPN paths, add an opt-in rule under **Traffic Policy → Retries**. Start with `GET` and `HEAD`, one retry, and **Connection establishment only**. A retry stays on this target, excludes the failed agent, and uses the target's agent load-balancing policy to choose a replacement. At least two matching connected agents are required. See [Request Retries](../concepts/request-retries) before enabling broader failures, request-body replay, or methods with side effects.
 
 Agent tunnels use Yamux keepalives over an HTTP/1.1 upgraded management connection. When management is behind another reverse proxy, allow upgrade streaming for `p2pstream-yamux` on `/agent/tunnel` and configure that proxy's idle timeout high enough for long-lived agent sessions.
 
@@ -83,10 +84,10 @@ Old WebSocket agents are incompatible with Yamux-tunnel servers. Upgrade agents 
 
 ## Verification
 
-Send repeated requests and inspect **Overview -> Hotspots -> Agents** or **Monitor -> Traffic** tracing to confirm traffic moves across the expected agents. Use **Agents -> Fleet** to check labels, current uptime, offline duration, and connection counts; use **Agents -> Activity** for recent connection sessions.
+Send repeated requests and inspect **Overview → Hotspots → Agents** or **Monitor → Traffic** tracing to confirm traffic moves across the expected agents. Use **Agents → Fleet** to check labels, current uptime, offline duration, and connection counts; use **Agents → Activity** for recent connection sessions.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream Monitor Traffic flow page showing traced requests across listeners, policy, routes, targets, an agent, and upstreams">
+  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="Live Traffic Flow with trace controls, request paths through the proxy, and recent traces">
   <figcaption>Monitor traffic tracing shows the route target and agent selected for a request, which is the fastest way to verify that the pool selector and failover groups behave as intended.</figcaption>
 </figure>
 

@@ -23,21 +23,23 @@ Example:
 
 ## Steps
 
-1. Open **Agents -> Fleet** and select **Add agent**. Enter the agent in the **Add agent** drawer, then select **Create agent**.
+1. Open **Agents → Fleet** and select **Add agent**. Enter the agent in the **Add agent** drawer, then select **Create agent**.
 
    | Field | Value |
    | --- | --- |
    | Name | `home-lab` |
    | Enabled | On |
 
-   After creation, the **Install agent** modal shows the generated `AGENT_ID` and one-time `AGENT_TOKEN`.
+   After creation, the **Install Agent** dialog shows the agent ID. Expand **Credentials included in the command** to view the one-time token.
 
    <figure class="doc-screenshot">
-     <img src="../assets/new/new_agent_modal_setup.png" alt="p2pstream Agent Setup modal showing generated agent identity, a one-time token, advanced options, and Linux, Docker Compose, and CLI tabs">
-     <figcaption>The Agent Setup modal shows the one-time token and generated installer snippets. Copy the command before selecting Done because the token is not shown again.</figcaption>
+     <img src="../assets/new/new_agent_modal_setup.png" alt="Install Agent dialog with the management URL and setup options. The command is hidden to protect credentials.">
+     <figcaption>Copy the command from Install Agent before selecting Done. It contains the one-time token.</figcaption>
    </figure>
 
-2. Select **Linux install**, copy the generated command, and paste it into a terminal on the agent host. The command already includes the agent token and, when enabled, the updater enrollment token. It downloads the installer and binary for the selected release and host architecture, then verifies their SHA-256 checksums before installation. No local file paths or separate token entry are required.
+2. Select **Linux install** and expand **Advanced setup options**. Enter `homeassistant.local:8123` in **Agent destination allowlist**. A blank field permits only loopback on a new installation and preserves the existing policy on reinstall.
+
+   Copy the generated command and paste it into a terminal on the agent host. The command already includes the agent token and, when enabled, the updater enrollment token. It downloads the installer and binary for the selected release and host architecture, then verifies their SHA-256 checksums before installation. No local file paths or separate token entry are required.
 
    The installer creates `/usr/local/bin/p2pstream`, `/etc/p2pstream/agent.env`, and `p2pstream-agent.service`, then restarts the agent service. For an existing host, use **More → Reinstall / repair** to keep its token and enable managed updates. After explicit token rotation, run the separate token-change command. Independently verified local files can still be selected under **Advanced setup options**.
 
@@ -61,7 +63,7 @@ Example:
      <figcaption>Agent labels are the bridge between connected workers and agent route targets. User labels are editable; system labels are read-only and can be copied for exact-agent targeting.</figcaption>
    </figure>
 
-5. Open **Proxy -> Sites** and create a draft site for `ha.example.com`, assigned to `public-https`. Inside the open site, select **Add first route** and add an agent proxy target in the nested route drawer:
+5. Open **Proxy → Sites** and create a draft site for `ha.example.com`, assigned to `public-https`. Inside the open site, select **Add the first route** and add an agent proxy target in the nested route drawer:
 
    :::warning Origin resolution
    The origin URL is resolved from the **agent host**, not from the p2pstream server. Set it to whatever the agent host can reach — `localhost`, a LAN hostname, or an internal IP are all valid here.
@@ -91,7 +93,7 @@ Example:
    | --- | --- |
    | Path prefix | `/` |
 
-7. Use the site readiness summary, or **TLS -> Add Certificate**, to create an ACME certificate mapping for `ha.example.com` on `public-https`. Review readiness and select **Publish** in the site workspace.
+7. Use the site readiness summary, or **TLS → Add Certificate**, to create an ACME certificate mapping for `ha.example.com` on `public-https`. Review readiness and select **Publish** in the site workspace.
 
 ## Verification
 
@@ -101,16 +103,16 @@ Run:
 curl -I https://ha.example.com
 ```
 
-**Agents -> Fleet** should show the agent connected, and **Monitor -> Traffic** tracing should show the selected route target and agent.
+**Agents → Fleet** should show the agent connected, and **Monitor → Traffic** tracing should show the selected route target and agent.
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
 | Agent offline | Confirm `MANAGEMENT_URL`, CA material, token, and outbound firewall access. |
-| Target fails | Test `http://homeassistant.local:8123` from the agent host. |
+| Target fails | Test `http://homeassistant.local:8123` from the agent host and confirm that `AGENT_ALLOW_TARGETS` permits `homeassistant.local:8123`. |
 | Health check unhealthy | Health checks run from each matching connected agent. |
-| Need to remove the agent | On **Agents**, select **More -> Show uninstall command**, or use [Systemd uninstall](../operations/systemd#uninstall-agent). |
+| Need to remove the agent | On **Agents**, select **More → Show uninstall command**, or use [Systemd uninstall](../operations/systemd#uninstall-agent). |
 
 Agent selectors require at least one label, and all selector labels must match the same agent. If no label-matched agent is connected, requests to this target fail until an enabled matching agent reconnects.
 

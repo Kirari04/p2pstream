@@ -1,8 +1,6 @@
 # November 2026 dependency update baseline
 
-This update consolidates 15 pending dependency-version PRs into a maintenance PR
-against `dev`. These are version updates, not 15 reported vulnerabilities.
-The existing Dependabot PRs remain open for maintainer disposition.
+This historical baseline records 15 dependency updates proposed together in November 2026. For current versions, check `go.mod`, the Dockerfile and the Bun manifests and lockfiles. See [Local development and releases](./local-development) for build instructions.
 
 | Dependabot PR | Effective version / disposition |
 | --- | --- |

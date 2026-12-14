@@ -2,7 +2,7 @@
 
 Public TLS is configured per HTTPS listener with certificate mappings.
 
-In the management UI, choose **TLS** under **Configure**. Create an HTTPS listener under **Proxy -> Listeners** first, then choose **Add certificate**. The TLS page separates certificate mappings from reusable DNS credentials and shows summary counts for HTTPS listeners, mappings, certificate errors, and DNS credentials.
+In the management UI, choose **TLS** under **Configure**. Create an HTTPS listener under **Proxy → Public Listeners** first, then choose **Add certificate**. The TLS page separates certificate mappings from reusable DNS credentials and lists certificate issues below the mappings table.
 
 ## Exact Fields And Defaults
 
@@ -49,7 +49,7 @@ Uploaded and generated public certificate material is written under `${CONFIG_DI
 
 Fresh installations seed a manual self-signed mapping for `localhost`. Newly generated default and fallback certificates use only `localhost` as their subject/issuer CN and DNS SAN, plus `127.0.0.1` and `::1` IP SANs; they include no product organization or other product identity fields. Certificates generated for an explicit hostname or IP keep that requested SAN. Generic names remove explicit product identification from these certificates, but do not prevent TLS fingerprinting.
 
-Upgrades preserve stored certificate mappings and files, including the legacy `p2pstream.local` default, uploaded certificates, and certificates referenced by server paths. Restarting replaces the in-memory fallback with a newly generated generic certificate, but does not replace a persisted default. To replace a legacy default, edit its mapping under **TLS**, change the hostname to `localhost`, select **Manual -> Generate self-signed**, choose the validity, and save. This generates new key/certificate material and applies it to new TLS handshakes. Keeping the old hostname while regenerating retains that hostname in the new CN/SAN. Alternatively, replace the mapping with a certificate for your intended public hostname. Manual certificates have no automatic renewal and cannot use the ACME **Renew** action. Management certificates and trust roots are separate and are unaffected.
+Upgrades preserve stored certificate mappings and files, including the legacy `p2pstream.local` default, uploaded certificates, and certificates referenced by server paths. Restarting replaces the in-memory fallback with a newly generated generic certificate, but does not replace a persisted default. To replace a legacy default, edit its mapping under **TLS**, change the hostname to `localhost`, select **Manual → Generate self-signed**, choose the validity, and save. This generates new key/certificate material and applies it to new TLS handshakes. Keeping the old hostname while regenerating retains that hostname in the new CN/SAN. Alternatively, replace the mapping with a certificate for your intended public hostname. Manual certificates have no automatic renewal and cannot use the ACME **Renew** action. Management certificates and trust roots are separate and are unaffected.
 
 For ready ACME certificates, `next_renewal_at` is the next planned renewal time. For failed ACME certificates, `next_renewal_at` is the next automatic retry time. While a renewal is running, the next schedule is cleared until the attempt succeeds or fails.
 
@@ -58,7 +58,7 @@ The certificate table uses **Hostname**, **Status**, **Expires**, and **Renewal*
 Server logs for ACME use `component=public_acme`. Renewal entries include fields such as `cert_id`, `listener_id`, `hostname`, `challenge_type`, `ca`, `trigger`, `stage`, `attempt_at`, `duration`, `expires_at`, `next_renewal_at`, and `retry_at`. Challenge tokens, DNS TXT values, DNS API tokens, and private key material are not logged.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/tls_page.png" alt="p2pstream TLS page showing HTTPS listener and certificate summary cards, certificate mappings with status and lifecycle, ACME errors and retry actions, and a separate DNS credentials table">
+  <img src="../assets/new/tls_page.png" alt="TLS certificate mappings with listener, hostname, lifecycle status, and a separate DNS credentials section">
   <figcaption>The TLS page is the operational view for ACME status, manual certificate mappings, DNS credentials, renewal details, and certificate errors that need attention.</figcaption>
 </figure>
 

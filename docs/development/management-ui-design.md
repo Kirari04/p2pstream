@@ -1,8 +1,6 @@
 # Management UI design system
 
-The management UI uses one visual language, **Calm**, everywhere. It has a
-denser **monitor** treatment on the pages operators scan under pressure:
-Overview, Monitor → Traffic and Monitor → Diagnostics.
+Use the shared components under `web/management/src/components/kit/` for page structure and the Naive UI controls used by the surrounding view. The paths below are relative to `web/management/`.
 
 ## Principles
 
@@ -17,7 +15,7 @@ Overview, Monitor → Traffic and Monitor → Diagnostics.
   header: "Save changes", "Add rate-limit rule", "API tokens". Only the first
   word, proper nouns and acronyms (WAF, TLS, API, DNS, ACME…) are capitalized.
   No uppercase eyebrows. "Management TLS" keeps its name.
-- **One accent.** Blue (`--app-accent`) is for the primary action, links,
+- **One accent.** Indigo (`--app-accent`) is for the primary action, links,
   focus and the current selection. Status colors (`--app-success`,
   `--app-warning`, `--app-error`) only ever mean status.
 - **Quiet empties.** When a value is unavailable, show `—` with a short
@@ -43,59 +41,33 @@ values in components.
 | `--app-text` / `--app-text-muted` | primary and secondary text |
 | `--app-hover` | hover and selected-row backgrounds |
 
-Radii: 10px for cards, 8px for inner groups, tiles and inputs, 6px for chips.
+Use 6px corners for controls, 8px for cards and 10px for modals.
 
 ## Type scale
 
 | Role | Size / weight |
 | --- | --- |
-| Page title (`PageHeader`) | 1.375rem / 600 |
+| Page title (`PageHeader`) | 1.1875rem / 600 |
 | Section title (`SectionCard`) | 0.9375rem / 600 |
 | Body | 0.875rem |
 | Secondary / descriptions | 0.8125rem, muted |
 | Meta, table detail | 0.75rem, muted |
 | Metric value | 1.375rem / 600 (strip); 1.125rem mono (tiles) |
 
-## Building blocks (`src/components/ui`)
+## Building blocks
 
-- **`PageHeader`** (`title`, `description`; slots `badge`, `description`,
-  `actions`): the `h1` of every routed page. The page's primary action goes
-  rightmost in `actions`. On pages with tabs, the primary action follows the
-  active tab (Traffic policy → "Add rate-limit rule", "Add WAF rule", …);
-  list toolbars only hold filters.
-- **`SectionCard`** (`title`, `description`, `flush`, `headingId`,
-  `variant="card"|"plain"`; slots `badge`, `actions`, `footer`): every
-  content section. Use `flush` for edge-to-edge tables. Use
-  `variant="plain"` for a headed group inside another surface.
-- **`MetricStrip`** + **`MetricCard`** (`label`, `value`, `detail`,
-  `tone`, `dot`, `textValue`, `wrapDetail`): key numbers. Set `textValue` when the value
-  is a word such as "Running" so tiles keep it in the sans font. Use `variant="strip"` on Calm pages and
-  `variant="tiles"` on monitor pages.
-- **`SegmentedControl`** (`v-model`, `options`, `label`): small mutually
-  exclusive pickers such as time windows. It renders buttons with
-  `aria-pressed` inside a labelled group.
-- **`.command-block`** (global class on a `pre`): shell commands and
-  one-time snippets.
-- **`useNarrowScreen()`** (`src/composables/useMediaQuery.ts`): the
-  phone breakpoint (below 640px) for layouts that must change in script,
-  for example table columns.
-- `EmptyState`, `DisabledHint`, `AccessibleSelect`: unchanged.
+- Use `kit/PageHeader` for the page title and optional description. Put primary actions in the `actions` slot and navigation in `tabs`. Use the default slot for context below the title.
+- Use `kit/PageTabs` with a label and sections. Each section has a key, label and path. Use `activePrefix` for nested routes. For examples, see `src/views/ProxyConfig.vue` and `src/views/TrafficPolicies.vue`.
+- Use `kit/StatusDot` with a tone and text label. Pair an `AttentionList` with actions that take the operator to the relevant configuration or diagnostics.
+- Use `kit/FilterBar`, `kit/RowActions` and `kit/EmptyState` for list controls and empty results. Provide the row subject and a reason for disabled actions.
+- Use `ui/AccessibleSelect` for labelled choices and `ui/SegmentedControl` for mutually exclusive buttons. Use `.command-block` on a `pre` for shell commands.
+- Existing views also use `ui/SectionCard`, `ui/MetricStrip` and `ui/MetricCard`. Keep the surrounding page structure consistent when extending those views.
 
 ## Layout
 
-- The main column is capped at 88rem and centered; it doesn't grow on
-  ultrawide screens.
-- **Tabs vs. sidebar:** use page tabs only when the tabs share one page
-  header (Proxy, Agents, Traffic policy, Diagnostics). Pages with their own
-  header (Settings pages, Monitor → Traffic flow / Diagnostics) are reached
-  from the sidebar and breadcrumbs, with no tab bar repeating the sidebar.
-- **Sub-pages inside a tab:** when one tab holds more than one list (Traffic
-  policy → WAF → Rules / Captcha providers), give each its own route and
-  switch with a small secondary nav of `RouterLink`s styled like
-  `SegmentedControl`, with `aria-current="page"` on the active link (links,
-  not `aria-pressed` buttons). The page-header primary action follows the
-  sub-page. List the sub-page under `subpages` in `managementNavigation.ts`
-  so breadcrumbs show it while the sidebar keeps one item for the tab.
+The main column is centered and capped at 100rem. The sidebar groups destinations under Observe, Configure and System. The environment selector moves to the top bar when the full sidebar is unavailable.
+
+Declare nested destinations in `children` in `src/lib/managementNavigation.ts`. Check the route in `src/router.ts` and the page tabs together. For example, Traffic Policy → WAF has separate routes for rules, captcha providers, GeoIP and trusted proxies. Keep the primary action relevant to the selected page.
 
 ## Patterns
 
@@ -119,8 +91,6 @@ Radii: 10px for cards, 8px for inner groups, tiles and inputs, 6px for chips.
   primary).
 - **Modals:** only for confirmations and one-shot reveals. Always use
   `modalCardStyle()` plus `modalScrollableContentStyle()`.
-- **Status:** `NTag size="small" :bordered="false"` with a semantic type, or
-  `MetricCard dot` for headline status.
 - **Diagrams:** show what a node is with a neutral muted icon, never a color.
   Color on a node means live status only (cache hit, agent offline).
 

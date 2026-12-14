@@ -28,12 +28,12 @@ sudo journalctl -u p2pstream-agent -f
 When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, reproduce the request, and then turn tracing off. Pause live updates when you need a stable list, then search or filter the recent traces before opening one.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="p2pstream traffic flow view showing a traced request through listener, policy, route, cache, agent, upstream, and response stages">
+  <img src="../assets/new/live_traffic_diagram_tracing.png" alt="Live Traffic Flow with trace controls, request paths through the proxy, and recent traces">
   <figcaption>Use Monitor → Traffic while reproducing a request to see which stage handled, rejected, cached, or failed it.</figcaption>
 </figure>
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/traffic_trace_request_details.png" alt="p2pstream trace-details drawer showing outcome, resolved listener route and target, lifecycle, and policy decisions">
+  <img src="../assets/new/traffic_trace_request_details.png" alt="Trace details for a request handled through a remote agent, including its outcome, timing, route, and target">
   <figcaption>The trace-details drawer starts with outcome and resolved flow, then exposes lifecycle, policy decisions, capture limits, headers, and raw or debug data progressively.</figcaption>
 </figure>
 
@@ -45,6 +45,7 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 | Port published | Publish `8081:8081` or use the actual host port. |
 | Scheme | Use `https://host:8081` unless management TLS is explicitly off. |
 | Firewall | Allow the management port from your admin network. |
+| Management UI not built (503) | For a native server, [build the matching UI](../getting-started/binary) and point `MANAGEMENT_UI_DIST_DIR` at the directory containing `index.html`. |
 | Browser UI disabled | If `MANAGEMENT_UI_DISABLED=true`, the browser UI intentionally returns `404`; APIs and the agent Yamux tunnel remain available. |
 
 ## Browser Certificate Warning
@@ -59,7 +60,9 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 
 | Cause | Fix |
 | --- | --- |
-| Wrong or forgotten password | Reset it with `p2pstream users reset-password USERNAME` against the same database. |
+| Wrong or forgotten password | Run `docker compose exec p2pstream /app/p2pstream users reset-password USERNAME` in Compose or `p2pstream users reset-password USERNAME` against the same database on a native host. This revokes the user’s sessions and **all management API tokens** on this instance. |
+| Management client identity is unavailable | Check `MANAGEMENT_TRUSTED_PROXY_CIDRS`, `MANAGEMENT_CLIENT_IP_HEADER` and `MANAGEMENT_CLIENT_IP_MODE`. A trusted proxy must supply a valid client address. Public traffic policies are configured separately. |
+| Setup token missing or rejected | Use the configured `MANAGEMENT_SETUP_TOKEN` or read the current generated token with `docker compose exec p2pstream cat /data/setup-token`. A restart replaces generated tokens. See [First login](../getting-started/first-login). |
 | Setup window expired and no users exist | Restart the server to reopen the 5 minute setup window. |
 | Reset command used the wrong database | Run it with the same `CONFIG_DIR` as the server or pass `--database-url`. |
 
@@ -69,13 +72,13 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 | --- | --- |
 | `MANAGEMENT_URL` | It must point to management, usually `https://host:8081`. |
 | CA trust | Use `MANAGEMENT_CA_FILE` or `MANAGEMENT_CA_PEM_BASE64` for auto TLS. |
-| Token | Rotate the token and run the generated Linux reinstall command on the agent host. |
+| Token | If the token needs replacing, choose **Rotate token** and run the generated token-change command on the agent host. Reinstall reuses the saved token. |
 | Agent ID | Use the generated `agent-...` public ID. |
 | Firewall/NAT | Agent host must reach management HTTPS/TLS and `/agent/tunnel`. |
 | Insecure URL | HTTP requires `AGENT_ALLOW_INSECURE_MANAGEMENT=true`, intended for development only. |
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/agents_page.png" alt="p2pstream Agents Fleet tab sorted with enabled offline agents first and showing health, reliability, load, and row actions">
+  <img src="../assets/new/agents_page.png" alt="Agents Fleet with searchable registered agents, connection state, load, and investigation actions">
   <figcaption>Use the attention-first Fleet tab to find offline or degraded agents, then select Investigate to open their filtered connection activity.</figcaption>
 </figure>
 
@@ -84,7 +87,7 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 | Cause | Fix |
 | --- | --- |
 | Port already used | Stop the other service or choose another listener port. |
-| Missing Docker publish | Add `host:container` port mapping and restart the container. |
+| Missing Docker publish | Add the `host:container` port mapping and recreate with `docker compose up -d p2pstream`. |
 | Privileged port with non-root user | Run with enough privileges or bind a high port. |
 | Bind address not present | Use an empty bind address or a real local address. |
 
@@ -98,7 +101,7 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 | Listener not restarted | Stop/start the listener or wait for automatic restart after certificate issuance. |
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/tls_page.png" alt="p2pstream TLS page showing certificate mappings, ACME state, DNS credentials, and certificate metadata">
+  <img src="../assets/new/tls_page.png" alt="TLS certificate mappings with listener, hostname, lifecycle status, and a separate DNS credentials section">
   <figcaption>The TLS page shows whether the requested hostname has a matching certificate mapping, whether ACME is ready, and which listener owns the mapping.</figcaption>
 </figure>
 
@@ -106,7 +109,7 @@ When diagnosing public traffic, open **Monitor → Traffic**, enable tracing, re
 
 | Check | Fix |
 | --- | --- |
-| Public DNS | Run `dig +short <hostname>` — it must return the p2pstream server's public IP. |
+| Public DNS | For HTTP-01 and TLS-ALPN-01, check that the hostname resolves to an endpoint forwarding the challenge to p2pstream. DNS-01 uses a TXT record instead. |
 | HTTP-01 | Port `80` must reach the HTTP listener. Verify with `curl -I http://<hostname>/.well-known/acme-challenge/test` from an external host. |
 | TLS-ALPN-01 | Port `443` must reach the HTTPS listener. |
 | DNS-01 | Cloudflare zone ID and API token must be valid and enabled. |
@@ -130,8 +133,9 @@ ACME renewal logs use `component=public_acme`. Filter those entries and inspect 
 
 | Cause | Fix |
 | --- | --- |
-| Direct target origin unreachable | Run `curl -I http://<origin-host>:<port>` from inside the p2pstream container: `docker compose exec p2pstream curl -I http://app:8080`. |
+| Direct target origin unreachable | The runtime image omits curl. Test from its network namespace with a diagnostic container, for example `docker run --rm --network container:p2pstream curlimages/curl -I http://app:8080`. |
 | Agent target origin unreachable | SSH to a label-matched agent host and run `curl -I http://<origin-host>:<port>` to confirm the agent can reach the service from its network. |
+| `destination_policy_denied` | Check the direct target’s [destination policy](./security-hardening#destination-and-hostname-trust) against its current DNS answers. |
 | Agent offline | Reconnect or enable a label-matched agent. |
 | Origin TLS error | Fix the certificate chain, hostname, or expiry. Keep `tls_skip_verify` off; if temporarily enabled for diagnosis, a network attacker can impersonate the origin even on a private network. Restore verification after the fix. |
 | Wrong target origin | Include scheme and host, for example `http://app:8080`. |
@@ -175,7 +179,7 @@ The target response-header timeout limits only the wait for first upstream heade
 | Cause | Fix |
 | --- | --- |
 | No matching cache rule | Check host, path prefix, suffix, method, route/target filters, and priority. |
-| Browser sends cookies | Enable `Cache requests with Cookie headers` only on precise public asset rules. |
+| Browser sends cookies | Requests with any `Cookie` header always bypass cache. Test without cookies or serve public assets from a cookieless hostname. |
 | Authorization header present | Authorization requests always bypass cache. |
 | Origin sends `Set-Cookie` | p2pstream will not store the response. |
 | Origin sends `private`, `no-store`, or `no-cache` | p2pstream respects the origin denial. |

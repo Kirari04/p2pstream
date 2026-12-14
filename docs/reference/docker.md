@@ -55,7 +55,7 @@ ports:
 
 - Docker only publishes what Compose maps; creating a listener in the UI does not create a new host mapping.
 - The application does not read a `PORT` environment variable for public listeners.
-- Public listener ports are stored in SQLite and managed through **Proxy -> Listeners**.
+- Public listener ports are stored in SQLite and managed through **Proxy → Public Listeners**.
 - `P2PSTREAM_IMAGE` accepts a channel tag, exact version tag, or OCI digest. It defaults to `ghcr.io/kirari04/p2pstream:latest`. Use a digest when exact image identity is required.
 - Treat `staging` as a mutable convenience alias; select an exact `vX.Y.Z-staging.N` release and pin its OCI digest for a repeatable deployment.
 - Treat `nightly` as unstable. It follows the current `dev` branch and can change without a release note.
@@ -94,10 +94,12 @@ docker compose logs -f p2pstream
 Reset a forgotten password against the mounted `/data` database:
 
 ```bash
-docker compose exec p2pstream p2pstream users reset-password admin
+docker compose exec p2pstream /app/p2pstream users reset-password admin
 ```
 
-Generated agent container shape:
+Password recovery revokes the user’s sessions and all management API tokens. Replace any tokens used by integrations and remote environments.
+
+Example agent container using the `latest` fallback. The generated snippet uses the release version when available.
 
 ```yaml
 services:
@@ -107,6 +109,7 @@ services:
     environment:
       MANAGEMENT_URL: "https://proxy.example.com:8081"
       MANAGEMENT_CA_PEM_BASE64: "..."
+      AGENT_PIN_MANAGEMENT_CA: "true"
       MANAGEMENT_TRUST_FILE: "/data/management-ca.pem"
       AGENT_ID: "agent-..."
       AGENT_TOKEN: "..."

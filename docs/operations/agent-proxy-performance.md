@@ -74,7 +74,10 @@ subject to the configured retry rules and request-body replayability.
 Zero-valued public request, client, peer and origin-connection policy limits use
 automatic admission or disable the corresponding fixed policy limit. They do not
 disable resource accounting. Keep explicit limits when they express a deployment
-policy; remove obsolete overrides only after checking their intended effect.
+policy. The supplied Compose file sets `PUBLIC_MAX_CONCURRENT_REQUESTS=2048`
+and `PUBLIC_MAX_CONNECTIONS_PER_TARGET=256` when these variables are unset.
+For automatic admission in Compose, set both to `0` explicitly in `.env`
+and recreate the service.
 
 The adaptive controller samples host memory, finite cgroup constraints, an
 explicit Go memory limit when present, and process file-descriptor usage against

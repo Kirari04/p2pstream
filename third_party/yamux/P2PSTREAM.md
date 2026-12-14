@@ -331,23 +331,23 @@ The agent keeps a 64-stream legacy accept backlog: one default-concurrency wave
 may wait while application admission runs. Excess SYNs receive the existing
 backlog RST; the hard resident cap is admitted limit + 64 pending + 1 synchronous
 acceptance transition + 16 graceful rejections. No incoming cap is relaxed.
-Before Accept, each pending stream has only Yamux's implicit 256KiB byte credit.
-AcceptStream can advertise the configured initial window (at most512KiB) BEFORE
+Before Accept, each pending stream has only Yamux's implicit 256 KiB byte credit.
+AcceptStream can advertise the configured initial window (at most 512 KiB) BEFORE
 application admission; its one transition is therefore prepaid at that larger
-window while the queue refills. All16 rejection owners also retain the full
+window while the queue refills. All 16 rejection owners also retain the full
 accepted window through peer FIN or explicit disposal. Admitted streams acquire
 a full separate receive supplement before leaving the synchronous transition;
 base/working admission follows. A rejected supplement is returned only after a
 prepaid rejection slot is acquired, or after synchronous Reset. The fixed
 session envelope remains charged, so these transfers have no unreserved interval.
 
-At the default512KiB accepted window, ReceiveWindowMemory includes64KiB chunk
-rounding, bookkeeping and two chunks of head/tail slack: pending storage393,600
-bytes and accepted storage656,000 bytes. Adding8,192 bytes of metadata per
-resident and262,144 bytes of fixed session metadata gives
-`262144 + 64*(393600+8192) + 17*(656000+8192) = 37,268,096` bytes (35.542MiB)
-per lane, versus181,586,560 bytes (173.174MiB) for the former273 full-window
-residents. Four idle legacy lane envelopes total142.167MiB. Application working
+At the default 512 KiB accepted window, ReceiveWindowMemory includes 64 KiB chunk
+rounding, bookkeeping and two chunks of head/tail slack: pending storage 393,600
+bytes and accepted storage 656,000 bytes. Adding 8,192 bytes of metadata per
+resident and 262,144 bytes of fixed session metadata gives
+`262144 + 64*(393600+8192) + 17*(656000+8192) = 37,268,096` bytes (35.542 MiB)
+per lane, versus 181,586,560 bytes (173.174 MiB) for the former 273 full-window
+residents. Four idle legacy lane envelopes total 142.167 MiB. Application working
 and receive/growth reservations remain additional. The bounded chunk receiver
 has no geometrically doubled contiguous-copy allocation; its conservative
 ReceiveWindowMemory peak also covers retained chunk caches. These are memory
@@ -394,7 +394,7 @@ their exact-byte drain or explicit disposal.
 A fresh retirement offer without a predecessor ID does not prove that an
 existing serving owner is abandoned. While that owner remains, admission returns
 503 without evicting it or reserving another lane budget. In a half-open single
-lane, default keepalive detection takes the next20s ping plus its10s reply limit,
+lane, default keepalive detection takes the next 20-second ping plus its 10-second reply limit,
 then physical owner cleanup; reconnect also incurs the agent's bounded retry
 backoff. This deliberately favors preserving still-valid old requests over an
 unverified fresh offer. It is a bounded failure-recovery policy, not continuous

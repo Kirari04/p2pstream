@@ -18,20 +18,20 @@ Proxy targets have a transport:
 | Direct | The p2pstream server connects to the upstream origin. |
 | Agent | The server selects a connected agent by label selector, then uses that agent to dial the upstream TCP origin. |
 
-Open a site under **Proxy -> Sites** to see its routes and target summaries. Add or edit a route in the nested editor; the site supplies its hostnames and listener assignments, and the route owns its target pool.
+Open a site under **Proxy → Sites** to see its routes and target summaries. Add or edit a route in the nested editor; the site supplies its hostnames and listener assignments, and the route owns its target pool.
 
 <figure class="doc-screenshot">
-  <img src="../assets/new/proxy_edit_backend_modal.png" alt="p2pstream Edit Route drawer showing a direct proxy target with URL, priority group, weight, response-header timeout, TLS verification, and enabled state">
-  <figcaption>The Edit Route drawer keeps each target beside its route. The visible target summary covers destination, transport, failover group, weight, response-header timeout, TLS verification, and enabled state.</figcaption>
+  <img src="../assets/new/proxy_edit_backend_modal.png" alt="Advanced target settings with request headers, upstream authentication, and active health checks">
+  <figcaption>Expand Advanced target settings to configure upstream headers, basic authentication, and health checks for this target.</figcaption>
 </figure>
 
 ::: info Advanced target fields
-The public configuration API also supports upstream request headers, basic authentication, health checks, agent-specific load balancing, and static response headers or template bodies. The current route drawer preserves existing values for those fields but does not expose controls to add or change them. Use the management API for those settings until the drawer controls are restored.
+Expand **Advanced target settings** in the route drawer to configure upstream request headers, basic authentication, and active health checks for proxy targets, or response headers and a generic body template for static targets. **Target balancing** controls selection among route targets. To change how an agent target chooses among matching agents, set `agent_load_balancing` through the management API.
 :::
 
 ## Runtime Behavior
 
-Route matching picks the first enabled matching route by priority, then ID. If no explicit route matches, the listener's enabled default route is used.
+Route matching picks the first enabled matching route by priority, then ID. If no explicit route matches, the selected site's enabled default route is used, if configured.
 
 Forward target selection works in two steps:
 
@@ -68,7 +68,7 @@ Static response bodies can be defined inline on the target or selected from a ce
 `tls_skip_verify` disables certificate-chain, hostname, and expiry checks for the origin, including health checks. A network attacker can impersonate the origin; a private network or a self-signed certificate does not remove that risk. Keep it off in production. If temporarily enabled to diagnose a certificate error, restore verification after installing a certificate trusted by the server.
 :::
 
-- Setting an agent target origin that only the server can resolve. Agent target origins are resolved from the selected agent host.
+- Setting an agent target origin that only the server can resolve. The selected agent must resolve the origin and its local [destination allowlist](./agents) must permit the connection.
 - Forgetting to label agents before creating a label-selected agent target.
 - Putting fallback targets in the same priority group as primary targets.
 - Expecting p2pstream to replay the same failed request to another target.

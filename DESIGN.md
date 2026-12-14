@@ -25,7 +25,7 @@ An operator at a desk moves between daylight setup work and low-light troublesho
 
 ## Layout
 
-- The desktop top bar keeps breadcrumbs, Search, appearance, and refresh on one line. The sidebar account menu holds the source link and sign-out.
+- The desktop top bar keeps breadcrumbs, Search, appearance, and refresh on one line. The sidebar account menu provides sign-out.
 - The environment switcher sits at the top of the sidebar. A compact switcher in the top bar keeps it reachable when navigation collapses or moves into a mobile drawer.
 - The sidebar groups primary destinations under Observe, Configure, and System. Page tabs and Search open subsection routes. Tablet uses an icon rail, and mobile uses a modal drawer.
 - Sub-navigation inside a page is one pattern: a route-driven hairline tab strip (PageTabs) with optional quiet count badges, never metric-card grids acting as tabs.
@@ -57,7 +57,7 @@ An operator at a desk moves between daylight setup work and low-light troublesho
 
 - Voice is concise, calm, and specific. Use “Log in,” “Create route,” “Save changes,” and “Delete listener,” not generic “Continue,” “Submit,” or “OK” where the outcome can be named.
 - Errors state what happened and what the operator can do next without blaming them.
-- Use Listener, Route, Target, Agent, Traffic Policy, Environment, and API Token consistently.
+- Use Listener, Site, Route, Target, Agent, Traffic Policy, Environment, and API Token consistently.
 - No filler sentences under headings; a description earns its place by adding information the heading does not carry.
 
 ## Security and Data Rendering
