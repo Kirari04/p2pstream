@@ -6,7 +6,7 @@ go 1.27.5
 replace github.com/hashicorp/yamux => ./third_party/yamux
 
 require (
-	cel.dev/cel-go v0.32.0
+	cel.dev/cel-go v0.33.4
 	connectrpc.com/connect v1.21.1
 	github.com/andybalholm/brotli v1.3.0
 	github.com/caarlos0/env/v10 v10.0.0
