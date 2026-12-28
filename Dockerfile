@@ -5,7 +5,7 @@ ARG RELEASE_CHANNEL=development
 ARG VITE_RELEASE_REPOSITORY=""
 ARG VITE_RELEASE_REF=""
 
-FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS bun
 
 FROM bun AS frontend
 WORKDIR /app/web/management
@@ -20,7 +20,7 @@ RUN bun install --frozen-lockfile
 COPY web/management/ ./
 RUN bun run build
 
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS backend
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS backend
 WORKDIR /src
 ARG VERSION
 ARG COMMIT
@@ -37,7 +37,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/p2pstream-server-u
 FROM scratch AS binary
 COPY --from=backend /out/p2pstream /p2pstream
 
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS test-base
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS test-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
@@ -73,7 +73,7 @@ RUN cd third_party/yamux && go test ./... && go test -race -short ./...
 
 FROM test-base AS smoke
 
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS smoke-upstream-build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS smoke-upstream-build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/yamux ./third_party/yamux
@@ -89,9 +89,24 @@ CMD ["/smoke-upstream"]
 FROM test-base AS legal
 RUN make legal-notices
 
-FROM docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker-cli
+# Compose v5.8.1 is the latest release, but its published binary uses Go 1.27.4 and
+# vulnerable modules. Return to the docker:29-cli plugin once it scans clean.
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS compose-build
+WORKDIR /src
+RUN git init -q . \
+    && git fetch -q --depth 1 https://github.com/docker/compose.git 60046ef6022f64924562cb01806aaee0353ea5a1 \
+    && git checkout -q FETCH_HEAD \
+    && go get \
+        golang.org/x/net@v0.64.0 \
+        go.opentelemetry.io/otel@v1.48.0 \
+        go.opentelemetry.io/otel/sdk@v1.48.0 \
+        go.opentelemetry.io/otel/trace@v1.48.0
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=v5.8.1" -o /out/docker-compose ./cmd
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS docker-cli
+COPY --from=compose-build /out/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 WORKDIR /app
 ARG VERSION
 ARG COMMIT
@@ -104,6 +119,9 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
 RUN apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates libcap2-bin \
+    && for package in login passwd; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.13.1+dfsg1-0+deb12u1' || exit 1; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /out/p2pstream /app/p2pstream
 COPY --from=frontend /app/web/management/dist /app/web/management/dist

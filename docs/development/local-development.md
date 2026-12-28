@@ -5,7 +5,7 @@ Build p2pstream from source, run the local development stack, and understand how
 ## Prerequisites
 
 - GNU Make and the Go version in `go.mod`.
-- [Bun](https://bun.sh/) for the management UI and documentation site. Use the version pinned in each `package.json` (currently 1.4.5).
+- [Bun](https://bun.sh/) for the management UI and documentation site. Use the version pinned in each `package.json` (currently 1.5.0).
 - Docker Engine with the Compose plugin for the container targets.
 - Python 3 and Bash for the local development token and the checks in `make verify`.
 
