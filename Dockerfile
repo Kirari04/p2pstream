@@ -99,6 +99,9 @@ LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later" \
 RUN apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates libcap2-bin \
+    && for package in login passwd; do \
+        dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '1:4.13.1+dfsg1-0+deb12u1' || exit 1; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=backend /out/p2pstream /app/p2pstream
 COPY --from=frontend /app/web/management/dist /app/web/management/dist
