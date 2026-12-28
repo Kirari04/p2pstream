@@ -3,9 +3,10 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 prefix="ghcr.io/kirari04/p2pstream:handoff-$(basename "$tmp" | tr A-Z a-z)"
-trap 'docker image rm "$prefix-1" "$prefix-2" "$prefix-3" "$prefix-incompatible" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+trap 'docker image rm "$prefix-tools" "$prefix-1" "$prefix-2" "$prefix-3" "$prefix-incompatible" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 cat >"$tmp/Dockerfile" <<'DOCKER'
-FROM docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker-cli
+ARG TOOLS_IMAGE
+FROM ${TOOLS_IMAGE} AS docker-cli
 FROM alpine:latest@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 LABEL io.p2pstream.updater.schema="2"
 RUN mkdir /data && chown 1001:1001 /data
@@ -20,11 +21,13 @@ ENV CONFIG_DIR=/data ENV=production MANAGEMENT_PORT=8081 MANAGEMENT_BIND_ADDRESS
 VOLUME /data
 CMD ["/app/p2pstream","server"]
 DOCKER
+# Exercise the same Docker CLI and Compose binaries as the runtime image.
+docker build --target docker-cli -t "$prefix-tools" .
 CGO_ENABLED=0 go build -o "$tmp/updater" ./cmd/server-updater
 for n in 1 2 3; do
   if [[ $n == 3 ]]; then printf '#!/bin/sh\nexit 1\n' >"$tmp/updater"; fi
   go build -ldflags "-linkmode external -extldflags '-static' -X p2pstream/internal/buildinfo.Version=v1.0.$n" -o "$tmp/p2pstream" .
-  docker build --pull=false --build-arg VER=v1.0.$n -t "$prefix-$n" "$tmp"
+  docker build --pull=false --build-arg TOOLS_IMAGE="$prefix-tools" --build-arg VER=v1.0.$n -t "$prefix-$n" "$tmp"
 done
 printf 'FROM %s\nLABEL io.p2pstream.updater.schema="3"\n' "$prefix-1" | docker build --pull=false -t "$prefix-incompatible" -f - "$tmp"
 export P2PSTREAM_UPDATER_INCOMPATIBLE_IMAGE="$prefix-incompatible"

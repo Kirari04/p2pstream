@@ -10,7 +10,7 @@ Use this advanced path for a systemd-managed host install, custom networking, or
 
 - Linux `amd64` or `arm64`.
 - The Linux archive, matching source archive, and `checksums.txt` from GitHub Releases.
-- Bun 1.4.5 on the build machine. The release executable serves the management UI from disk, and the Linux archive only packages the executable and legal files.
+- Bun 1.5.0 on the build machine. The release executable serves the management UI from disk, and the Linux archive only packages the executable and legal files.
 - A persistent data directory such as `/var/lib/p2pstream`.
 - Root or equivalent privileges when binding low ports such as `80` and `443`.
 
