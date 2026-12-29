@@ -41,7 +41,7 @@
     "@playwright/test": "^1.66.0",
     "@types/node": "26",
     "@types/punycode": "^2.1.4",
-    "@vitejs/plugin-vue": "^6.0.10",
+    "@vitejs/plugin-vue": "^6.1.2",
     "typescript": "^6.0.3",
     "vite": "^8.4.2",
     "vue-tsc": "^3.3.8"
