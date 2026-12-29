@@ -42,7 +42,7 @@
     "@types/node": "26",
     "@types/punycode": "^2.1.4",
     "@vitejs/plugin-vue": "^6.0.10",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vite": "^8.4.2",
     "vue-tsc": "^3.3.8"
   },
